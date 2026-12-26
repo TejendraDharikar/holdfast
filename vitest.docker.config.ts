@@ -7,7 +7,7 @@ if (existsSync(".env")) process.loadEnvFile(".env");
 export default defineConfig({
   test: {
     include: ["{apps,packages}/*/src/**/*.docker-test.ts"],
-    testTimeout: 60_000,
+    testTimeout: 120_000, // CI machines can be a lot slower than yours
     hookTimeout: 60_000,
   },
 });

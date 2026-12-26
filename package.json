@@ -8,19 +8,20 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "env:create": "node scripts/create-env.ts",
+    "services": "docker compose up -d --wait",
+    "db:migrate": "pnpm --filter @holdfast/db migrate",
+    "app:add": "node --env-file-if-exists=.env apps/worker/src/add-app.ts",
+    "deploy:local": "node --env-file-if-exists=.env apps/worker/src/deploy-local.ts",
+    "worker": "node --env-file-if-exists=.env apps/worker/src/main.ts",
+    "api": "node --env-file-if-exists=.env apps/api/src/main.ts",
+    "web": "pnpm --filter @holdfast/web dev",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "pnpm typecheck && pnpm test",
     "test:docker": "vitest run --config vitest.docker.config.ts",
-    "deploy:local": "node --env-file-if-exists=.env apps/worker/src/deploy-local.ts",
-    "postinstall": "pnpm --filter @holdfast/db generate",
-    "services": "docker compose up -d --wait",
-    "db:migrate": "pnpm --filter @holdfast/db migrate",
-    "api": "node --env-file-if-exists=.env apps/api/src/main.ts",
-    "worker": "node --env-file-if-exists=.env apps/worker/src/main.ts",
-    "app:add": "node --env-file-if-exists=.env apps/worker/src/add-app.ts",
-    "web": "pnpm --filter @holdfast/web dev"
+    "check": "pnpm typecheck && pnpm test",
+    "postinstall": "pnpm --filter @holdfast/db generate"
   },
   "devDependencies": {
     "typescript": "6.0.3",
