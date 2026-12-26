@@ -19,6 +19,7 @@ export function createTestRepo() {
   };
   return {
     path,
+    git,
     write,
     commit(files: Record<string, string>): string {
       write(files);

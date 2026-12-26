@@ -122,7 +122,8 @@ export class Releaser {
     );
   }
 
-  private async recoverApp(app: App, signal: AbortSignal | undefined): Promise<void> {
+  /** Does nothing much when the app is already in order, so it is safe to repeat. */
+  async recoverApp(app: App, signal?: AbortSignal): Promise<void> {
     const { store, containers, router, say } = this.parts;
     const unfinished = await store.findInProgress(app.id);
     const live = await store.findLive(app.id);

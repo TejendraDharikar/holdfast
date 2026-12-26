@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { basename, resolve } from "node:path";
+import { basename } from "node:path";
 import { parseArgs } from "node:util";
-import { App, Deployment, DomainError } from "@holdfast/core";
+import { Deployment, DomainError } from "@holdfast/core";
 import { Store, takeWorkerLock } from "@holdfast/db";
+import { APP_OPTIONS, APP_USAGE, appFromOptions, fromUserFolder } from "./app-options.ts";
 import { buildImage } from "./build-image.ts";
 import { createReleaser, publicUrl } from "./create-releaser.ts";
 import { messageOf } from "./releaser.ts";
@@ -11,11 +12,7 @@ import { resolveCommit } from "./source.ts";
 const USAGE = `Usage: pnpm deploy:local <repo folder> [options]
 
   --ref <ref>            commit, branch or tag to deploy (default: HEAD)
-  --name <name>          app name, also its address (default: the folder name)
-  --port <port>          port the app listens on in its container (default: 3000)
-  --dockerfile <path>    path inside the repo (default: Dockerfile)
-  --health-path <path>   page that shows the app is healthy (default: /)
-  --env-file <path>      environment variables for the running app
+${APP_USAGE}
   --watch-seconds <n>    how long to watch after the switch (default: 300)`;
 
 async function main(): Promise<number> {
@@ -23,11 +20,7 @@ async function main(): Promise<number> {
     allowPositionals: true,
     options: {
       ref: { type: "string", default: "HEAD" },
-      name: { type: "string" },
-      port: { type: "string", default: "3000" },
-      dockerfile: { type: "string", default: "Dockerfile" },
-      "health-path": { type: "string", default: "/" },
-      "env-file": { type: "string" },
+      ...APP_OPTIONS,
       "watch-seconds": { type: "string", default: "300" },
     },
   });
@@ -40,21 +33,9 @@ async function main(): Promise<number> {
   const watchSeconds = Number(values["watch-seconds"]);
   if (!(watchSeconds > 0)) throw new DomainError("--watch-seconds must be a number above 0");
 
-  // pnpm runs scripts from the workspace root. INIT_CWD is where the user typed the command.
-  const fromUser = (path: string) => resolve(process.env["INIT_CWD"] ?? process.cwd(), path);
-  const repoPath = fromUser(positionals[0]!);
+  const repoPath = fromUserFolder(positionals[0]!);
   const name = values.name ?? basename(repoPath);
-  const envFile = values["env-file"];
-  const app = App.create({
-    id: name,
-    name,
-    repo: `local/${name}`,
-    branch: "main",
-    dockerfilePath: values.dockerfile,
-    containerPort: Number(values.port),
-    healthPath: values["health-path"],
-    ...(envFile === undefined ? {} : { envFile: fromUser(envFile) }),
-  });
+  const app = appFromOptions(values, { name, repo: `local/${name}`, branch: "main" });
   const commitSha = await resolveCommit(repoPath, values.ref);
 
   const stop = new AbortController();
@@ -64,6 +45,10 @@ async function main(): Promise<number> {
   const releaseLock = await takeWorkerLock(databaseUrl);
   const store = new Store(databaseUrl);
   try {
+    const existing = await store.findApp(app.id);
+    if (existing && existing.repo !== app.repo) {
+      throw new Error(`${name} is deployed from ${existing.repo}. Choose another --name`);
+    }
     const releaser = createReleaser({
       store,
       say: (about, message) => console.log(`[holdfast] ${about.name}: ${message}`),

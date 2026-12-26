@@ -98,6 +98,32 @@ describe("Store", () => {
     await expect(store.saveDeployment(building(other))).resolves.toBeUndefined();
   });
 
+  it("adds a queued deployment once, and lists waiting ones oldest first", async () => {
+    const app = await newApp();
+    const queue = (seconds: number) =>
+      Deployment.queue({ id: randomUUID(), appId: app.id, commitSha: SHA, at: at(seconds) });
+    const [later, earlier] = [queue(5), queue(1)];
+
+    expect(await store.addQueued(later)).toBe(true);
+    expect(await store.addQueued(earlier)).toBe(true);
+    expect(await store.addQueued(later)).toBe(false);
+    expect(await store.listQueued(app.id)).toEqual([earlier, later]);
+    expect(await store.listAppIdsWithWork()).toContain(app.id);
+  });
+
+  it("does not put a finished deployment back in the queue", async () => {
+    const app = await newApp();
+    const d = Deployment.queue({ id: randomUUID(), appId: app.id, commitSha: SHA, at: at(0) });
+    await store.addQueued(d);
+    d.supersede(at(1));
+    await store.saveDeployment(d);
+
+    const again = Deployment.queue({ id: d.id, appId: app.id, commitSha: SHA, at: at(2) });
+    expect(await store.addQueued(again)).toBe(false);
+    expect((await store.findDeployment(d.id))?.state).toBe("superseded");
+    expect(await store.listAppIdsWithWork()).not.toContain(app.id);
+  });
+
   it("stores a complete incident, even when the logs contain a NUL character", async () => {
     const app = await newApp();
     const d = watching(app);

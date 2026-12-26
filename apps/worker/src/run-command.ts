@@ -5,6 +5,8 @@ export interface RunOptions {
   onLine?: (line: string) => void;
   signal?: AbortSignal | undefined;
   timeoutMs?: number;
+  /** Added to this process's own variables. Unlike arguments, `ps` doesn't show them. */
+  env?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -14,12 +16,13 @@ export interface RunOptions {
 export async function runCommand(
   command: string,
   args: readonly string[],
-  { onLine, signal, timeoutMs = 60_000 }: RunOptions = {},
+  { onLine, signal, timeoutMs = 60_000, env }: RunOptions = {},
 ): Promise<void> {
   const name = `${command} ${args[0] ?? ""}`.trim();
   const timeout = AbortSignal.timeout(timeoutMs);
   const child = spawn(command, args, {
     stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ...env },
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
 

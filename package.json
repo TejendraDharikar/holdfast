@@ -16,7 +16,10 @@
     "deploy:local": "node --env-file-if-exists=.env apps/worker/src/deploy-local.ts",
     "postinstall": "pnpm --filter @holdfast/db generate",
     "services": "docker compose up -d --wait",
-    "db:migrate": "pnpm --filter @holdfast/db migrate"
+    "db:migrate": "pnpm --filter @holdfast/db migrate",
+    "api": "node --env-file-if-exists=.env apps/api/src/main.ts",
+    "worker": "node --env-file-if-exists=.env apps/worker/src/main.ts",
+    "app:add": "node --env-file-if-exists=.env apps/worker/src/add-app.ts"
   },
   "devDependencies": {
     "typescript": "6.0.3",

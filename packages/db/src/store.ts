@@ -8,6 +8,7 @@ import {
 import { PrismaPg } from "@prisma/adapter-pg";
 import { type Prisma, PrismaClient } from "./generated/client.ts";
 
+const IN_PROGRESS = ["building", "starting", "checking", "watching"] as const;
 const withEvents = { events: { orderBy: { position: "asc" } } } as const;
 type DeploymentRow = Prisma.DeploymentGetPayload<{ include: typeof withEvents }>;
 
@@ -41,9 +42,47 @@ export class Store {
 
   async listApps(): Promise<App[]> {
     const rows = await this.prisma.app.findMany({ orderBy: { name: "asc" } });
-    return rows.map(({ envFile, ...row }) =>
-      App.create(envFile === null ? row : { ...row, envFile }),
-    );
+    return rows.map(toApp);
+  }
+
+  async findApp(id: string): Promise<App | undefined> {
+    const row = await this.prisma.app.findUnique({ where: { id } });
+    return row ? toApp(row) : undefined;
+  }
+
+  /** Returns false, and changes nothing, when a deployment with this ID already exists. */
+  async addQueued(deployment: Deployment): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const { id, appId, commitSha, state } = deployment;
+      const { count } = await tx.deployment.createMany({
+        data: { id, appId, commitSha, state },
+        skipDuplicates: true,
+      });
+      if (count === 0) return false;
+      await write(tx, deployment);
+      return true;
+    });
+  }
+
+  /** Oldest first. */
+  async listQueued(appId: string): Promise<Deployment[]> {
+    const rows = await this.prisma.deployment.findMany({
+      where: { appId, state: "queued" },
+      include: withEvents,
+    });
+    return rows
+      .map(toDeployment)
+      .sort((a, b) => a.history[0]!.at.getTime() - b.history[0]!.at.getTime());
+  }
+
+  /** Apps with a deployment that is waiting or unfinished. */
+  async listAppIdsWithWork(): Promise<string[]> {
+    const rows = await this.prisma.deployment.findMany({
+      where: { state: { in: ["queued", ...IN_PROGRESS] } },
+      select: { appId: true },
+      distinct: ["appId"],
+    });
+    return rows.map((row) => row.appId);
   }
 
   async saveDeployment(deployment: Deployment): Promise<void> {
@@ -90,7 +129,7 @@ export class Store {
 
   async findInProgress(appId: string): Promise<Deployment | undefined> {
     const row = await this.prisma.deployment.findFirst({
-      where: { appId, state: { in: ["building", "starting", "checking", "watching"] } },
+      where: { appId, state: { in: [...IN_PROGRESS] } },
       include: withEvents,
     });
     return row ? toDeployment(row) : undefined;
@@ -131,6 +170,10 @@ async function write(tx: Prisma.TransactionClient, deployment: Deployment): Prom
     })),
     skipDuplicates: true,
   });
+}
+
+function toApp({ envFile, ...row }: Prisma.AppGetPayload<object>): App {
+  return App.create(envFile === null ? row : { ...row, envFile });
 }
 
 function toDeployment(row: DeploymentRow): Deployment {

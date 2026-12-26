@@ -11,3 +11,5 @@ allowBuilds:
   cpu-features: false
   protobufjs: false
   ssh2: false
+  # An optional speed-up for BullMQ. It works without it.
+  msgpackr-extract: false
