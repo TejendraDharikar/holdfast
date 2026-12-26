@@ -11,7 +11,9 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "pnpm typecheck && pnpm test"
+    "check": "pnpm typecheck && pnpm test",
+    "test:docker": "vitest run --config vitest.docker.config.ts",
+    "deploy:local": "node apps/worker/src/deploy-local.ts"
   },
   "devDependencies": {
     "typescript": "6.0.3",

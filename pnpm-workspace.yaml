@@ -1,3 +1,10 @@
 packages:
   - apps/*
   - packages/*
+
+# Install scripts are blocked unless allowed here. These all come with dockerode and are
+# for connecting to Docker over SSH, which Holdfast doesn't do: it uses the local socket.
+allowBuilds:
+  cpu-features: false
+  protobufjs: false
+  ssh2: false
