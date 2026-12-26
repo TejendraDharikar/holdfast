@@ -1,17 +1,22 @@
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
-import type { App, Deployment } from "@holdfast/core";
+import { randomInt } from "node:crypto";
+import type { App } from "@holdfast/core";
 import Docker from "dockerode";
 
 const MEGABYTE = 1024 * 1024;
+const MEMORY_LIMIT_MB = 512;
 
-export interface RunningContainer {
-  id: string;
-  /** Reachable from this machine only. */
+export interface AppContainer {
+  /** Reachable from this machine only. Stays the same when the container restarts. */
   url: string;
+  running: boolean;
+  /** Why it stopped, in words. Only meaningful when it isn't running. */
+  exit: string;
 }
 
-/** The only code that talks to the Docker socket. Whoever controls that socket is root here. */
+/**
+ * The containers of deployed apps. This is the only code that uses the Docker socket directly.
+ * Whoever controls that socket is root on this machine.
+ */
 export class Containers {
   private readonly docker: Docker;
 
@@ -19,30 +24,49 @@ export class Containers {
     this.docker = docker;
   }
 
+  /**
+   * Starts a version. When this fails, a container may be left behind on purpose: its logs
+   * explain why. The caller reads them and then calls `remove`.
+   */
   async start(input: {
     app: App;
-    deployment: Deployment;
+    deploymentId: string;
     image: string;
     env: Readonly<Record<string, string>>;
-    /** Only used when the app dies at once, because its container is then deleted here. */
-    onLog: (line: string) => void;
-  }): Promise<RunningContainer> {
-    const { app, deployment, image } = input;
-    const port = `${app.containerPort}/tcp`;
-    const env = { PORT: String(app.containerPort), ...input.env };
+  }): Promise<string> {
+    for (let attempt = 1; ; attempt++) {
+      // Chosen here because Docker would pick a new port on every restart, and Caddy would
+      // still point at the old one. Linux uses ports from 32768 for outgoing connections.
+      const hostPort = randomInt(20_000, 30_000);
+      try {
+        await this.createAndStart(input, hostPort);
+        return `http://127.0.0.1:${hostPort}`;
+      } catch (error) {
+        const portTaken = /port is already allocated|address already in use/.test(String(error));
+        if (!portTaken || attempt === 5) throw error;
+        await this.remove(input.app, input.deploymentId);
+      }
+    }
+  }
 
+  private async createAndStart(
+    { app, deploymentId, image, env }: Parameters<Containers["start"]>[0],
+    hostPort: number,
+  ): Promise<void> {
+    const port = `${app.containerPort}/tcp`;
     const container = await this.docker.createContainer({
-      name: `holdfast-${app.name}-${deployment.id}`,
+      name: containerName(app, deploymentId),
       Image: image,
-      Env: Object.entries(env).map(([key, value]) => `${key}=${value}`),
-      Labels: { "holdfast.app": app.id, "holdfast.deployment": deployment.id },
+      Env: Object.entries({ PORT: String(app.containerPort), ...env }).map(
+        ([key, value]) => `${key}=${value}`,
+      ),
+      Labels: { "holdfast.app": app.id, "holdfast.deployment": deploymentId },
       ExposedPorts: { [port]: {} },
       HostConfig: {
         // Without the address, Docker publishes on every interface and bypasses the firewall.
-        // An empty port lets Docker pick a free one, so old and new versions can run together.
-        PortBindings: { [port]: [{ HostIp: "127.0.0.1", HostPort: "" }] },
+        PortBindings: { [port]: [{ HostIp: "127.0.0.1", HostPort: String(hostPort) }] },
         // One app must not be able to take down the server or its neighbours.
-        Memory: 512 * MEGABYTE,
+        Memory: MEMORY_LIMIT_MB * MEGABYTE,
         PidsLimit: 256,
         SecurityOpt: ["no-new-privileges"],
         // Passes stop signals on to the app and cleans up its finished child processes.
@@ -51,52 +75,48 @@ export class Containers {
         LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
       },
     });
-
-    try {
-      await container.start();
-      const { NetworkSettings } = await container.inspect();
-      const hostPort = NetworkSettings.Ports[port]?.[0]?.HostPort;
-      if (!hostPort) {
-        await this.followLogs(container.id, input.onLog);
-        const code = await this.waitForExit(container.id);
-        throw new Error(`The app exited with code ${code} as soon as it started`);
-      }
-      return { id: container.id, url: `http://127.0.0.1:${hostPort}` };
-    } catch (error) {
-      await container.remove({ force: true, v: true });
-      throw error;
-    }
+    await container.start();
   }
 
-  /** Reports every log line, from the first one, until the container stops. */
-  async followLogs(id: string, onLine: (line: string) => void): Promise<void> {
-    const stream = await this.docker
-      .getContainer(id)
-      .logs({ follow: true, stdout: true, stderr: true });
+  async find(app: App, deploymentId: string): Promise<AppContainer | undefined> {
+    const info = await ifExists(this.get(app, deploymentId).inspect());
+    if (!info) return undefined;
+    const bindings = info.HostConfig.PortBindings as Record<string, { HostPort: string }[]>;
+    const { Running, ExitCode, OOMKilled } = info.State;
+    return {
+      url: `http://127.0.0.1:${bindings[`${app.containerPort}/tcp`]?.[0]?.HostPort}`,
+      running: Running,
+      exit: OOMKilled
+        ? `The app was stopped for using more than ${MEMORY_LIMIT_MB} MB of memory`
+        : `The app exited with code ${ExitCode}`,
+    };
+  }
 
-    const outputs = [new PassThrough(), new PassThrough()] as const;
-    const finished = outputs.map(
-      (output) =>
-        new Promise<void>((resolve) => {
-          createInterface({ input: output, crlfDelay: Infinity })
-            .on("line", onLine)
-            .on("close", resolve);
-        }),
+  /** The last lines the app printed, or none if the container doesn't exist. */
+  async readLogs(app: App, deploymentId: string): Promise<string> {
+    const output = await ifExists(
+      this.get(app, deploymentId).logs({ follow: false, stdout: true, stderr: true, tail: 1000 }),
     );
-    // Docker mixes stdout and stderr into one stream, with a small header before each piece.
-    this.docker.modem.demuxStream(stream, ...outputs);
-    stream.once("close", () => outputs.forEach((output) => output.end()));
-    await Promise.all(finished);
+    return output ? joinLogFrames(output) : "";
   }
 
-  async waitForExit(id: string): Promise<number> {
-    const { StatusCode } = await this.docker.getContainer(id).wait();
-    return StatusCode;
+  /**
+   * From now on, Docker restarts the app after a crash or a reboot. This is off while a release
+   * is still on trial, because restarts would hide the crash from the health checks.
+   */
+  async keepRunning(app: App, deploymentId: string): Promise<void> {
+    const container = this.get(app, deploymentId);
+    await container.update({ RestartPolicy: { Name: "unless-stopped" } });
   }
 
-  /** Asks the app to stop, forces it after 10 seconds, then deletes the container. */
-  async remove(id: string): Promise<void> {
-    const container = this.docker.getContainer(id);
+  async startAgain(app: App, deploymentId: string): Promise<void> {
+    await this.get(app, deploymentId).start();
+  }
+
+  /** Asks the app to stop, forces it after 10 seconds, then deletes it. Safe to repeat. */
+  async remove(app: App, deploymentId: string): Promise<void> {
+    const container = this.get(app, deploymentId);
+    if (!(await ifExists(container.inspect()))) return;
     try {
       await container.stop({ t: 10 });
     } catch (error) {
@@ -105,8 +125,45 @@ export class Containers {
     await container.remove({ force: true, v: true });
   }
 
-  async removeImage(image: string): Promise<void> {
-    await this.docker.getImage(image).remove();
+  async removeImage(app: App, deploymentId: string): Promise<void> {
+    await ifExists(this.docker.getImage(imageName(app, deploymentId)).remove());
+  }
+
+  /** Every deployment of this app that still has a container, running or not. */
+  async listDeploymentIds(app: App): Promise<string[]> {
+    const containers = await this.docker.listContainers({
+      all: true,
+      filters: { label: [`holdfast.app=${app.id}`] },
+    });
+    return containers.flatMap((container) => container.Labels["holdfast.deployment"] ?? []);
+  }
+
+  private get(app: App, deploymentId: string): Docker.Container {
+    return this.docker.getContainer(containerName(app, deploymentId));
+  }
+}
+
+// Names are worked out from the deployment, so nothing extra has to be stored to find them again.
+const containerName = (app: App, deploymentId: string) => `holdfast-${app.name}-${deploymentId}`;
+export const imageName = (app: App, deploymentId: string) => `holdfast/${app.name}:${deploymentId}`;
+
+/** Docker sends logs as pieces of stdout and stderr, each after an 8-byte header with its size. */
+export function joinLogFrames(output: Buffer): string {
+  const pieces: Buffer[] = [];
+  for (let start = 0; start + 8 <= output.length; ) {
+    const end = start + 8 + output.readUInt32BE(start + 4);
+    pieces.push(output.subarray(start + 8, end));
+    start = end;
+  }
+  return Buffer.concat(pieces).toString("utf8");
+}
+
+async function ifExists<T>(request: Promise<T>): Promise<T | undefined> {
+  try {
+    return await request;
+  } catch (error) {
+    if (hasStatus(error, 404)) return undefined;
+    throw error;
   }
 }
 

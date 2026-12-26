@@ -23,7 +23,7 @@ export function createTestRepo() {
     commit(files: Record<string, string>): string {
       write(files);
       git("add", "-A");
-      git("-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "test");
+      git("-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "--no-verify", "-m", "test");
       return git("rev-parse", "HEAD");
     },
     remove: () => rmSync(path, { recursive: true, force: true }),

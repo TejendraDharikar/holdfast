@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { App, Deployment } from "@holdfast/core";
+import { imageName } from "./containers.ts";
 import { runCommand } from "./run-command.ts";
 import { withCommitFiles } from "./source.ts";
 
@@ -23,7 +24,7 @@ export interface BuildInput {
 export async function buildImage(input: BuildInput): Promise<string> {
   const { app, deployment, repoPath, onLog, signal } = input;
   // One name per deployment, so removing an old image can never remove one still in use.
-  const image = `holdfast/${app.name}:${deployment.id}`;
+  const image = imageName(app, deployment.id);
 
   await withCommitFiles({ repoPath, commitSha: deployment.commitSha, signal }, (directory) =>
     runCommand(

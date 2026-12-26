@@ -1,21 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import { parseArgs, parseEnv } from "node:util";
-import { App, Deployment } from "@holdfast/core";
+import { parseArgs } from "node:util";
+import { App, Deployment, DomainError } from "@holdfast/core";
+import { Store, takeWorkerLock } from "@holdfast/db";
 import { buildImage } from "./build-image.ts";
-import { Containers } from "./containers.ts";
-import { createRedactor } from "./redact.ts";
-import { release } from "./release.ts";
+import { createReleaser, publicUrl } from "./create-releaser.ts";
+import { messageOf } from "./releaser.ts";
 import { resolveCommit } from "./source.ts";
 
 const USAGE = `Usage: pnpm deploy:local <repo folder> [options]
 
-  --ref <ref>          commit, branch or tag to deploy (default: HEAD)
-  --name <name>        app name (default: the folder name)
-  --port <port>        port the app listens on in its container (default: 3000)
-  --dockerfile <path>  path inside the repo (default: Dockerfile)
-  --env-file <path>    environment variables for the running app`;
+  --ref <ref>            commit, branch or tag to deploy (default: HEAD)
+  --name <name>          app name, also its address (default: the folder name)
+  --port <port>          port the app listens on in its container (default: 3000)
+  --dockerfile <path>    path inside the repo (default: Dockerfile)
+  --health-path <path>   page that shows the app is healthy (default: /)
+  --env-file <path>      environment variables for the running app
+  --watch-seconds <n>    how long to watch after the switch (default: 300)`;
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -25,18 +26,25 @@ async function main(): Promise<number> {
       name: { type: "string" },
       port: { type: "string", default: "3000" },
       dockerfile: { type: "string", default: "Dockerfile" },
+      "health-path": { type: "string", default: "/" },
       "env-file": { type: "string" },
+      "watch-seconds": { type: "string", default: "300" },
     },
   });
   if (positionals.length !== 1) {
     console.error(USAGE);
     return 2;
   }
+  const databaseUrl = process.env["DATABASE_URL"];
+  if (!databaseUrl) throw new Error("DATABASE_URL is not set. Copy .env.example to .env");
+  const watchSeconds = Number(values["watch-seconds"]);
+  if (!(watchSeconds > 0)) throw new DomainError("--watch-seconds must be a number above 0");
 
   // pnpm runs scripts from the workspace root. INIT_CWD is where the user typed the command.
   const fromUser = (path: string) => resolve(process.env["INIT_CWD"] ?? process.cwd(), path);
   const repoPath = fromUser(positionals[0]!);
   const name = values.name ?? basename(repoPath);
+  const envFile = values["env-file"];
   const app = App.create({
     id: name,
     name,
@@ -44,65 +52,55 @@ async function main(): Promise<number> {
     branch: "main",
     dockerfilePath: values.dockerfile,
     containerPort: Number(values.port),
-    healthPath: "/",
+    healthPath: values["health-path"],
+    ...(envFile === undefined ? {} : { envFile: fromUser(envFile) }),
   });
-  const envFile = values["env-file"];
-  const env = envFile
-    ? (parseEnv(await readFile(fromUser(envFile), "utf8")) as Record<string, string>)
-    : {};
-  const deployment = Deployment.queue({
-    id: randomUUID(),
-    appId: app.id,
-    commitSha: await resolveCommit(repoPath, values.ref),
-    at: new Date(),
-  });
+  const commitSha = await resolveCommit(repoPath, values.ref);
 
   const stop = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => stop.abort());
+  const { signal } = stop;
 
-  const containers = new Containers();
-  const say = (message: string) => console.log(`[holdfast] ${message}`);
-  say(`building ${name} at ${deployment.commitSha.slice(0, 7)}`);
-
-  const result = await release(
-    { deployment, env, onLog: (line) => console.log(line) },
-    {
-      build: (onLog) => buildImage({ app, deployment, repoPath, onLog, signal: stop.signal }),
-      start: (image, onLog) => containers.start({ app, deployment, image, env, onLog }),
-    },
-  );
-
+  const releaseLock = await takeWorkerLock(databaseUrl);
+  const store = new Store(databaseUrl);
   try {
-    if (!result.ok) {
-      say(`${deployment.state}: ${result.reason}`);
-      return 1;
-    }
-    const { container } = result;
-    try {
-      say(`running at ${container.url} (Ctrl+C to stop and clean up)`);
-      const redact = createRedactor(env);
-      const logs = containers.followLogs(container.id, (line) => console.log(redact(line)));
-      const stopped = new Promise<"stopped">((done) => {
-        if (stop.signal.aborted) done("stopped");
-        stop.signal.addEventListener("abort", () => done("stopped"));
-      });
-      const outcome = await Promise.race([containers.waitForExit(container.id), stopped]);
-      if (outcome === "stopped") return 0;
-      await logs;
-      say(`the app exited by itself with code ${outcome}`);
-      return 1;
-    } finally {
-      say("cleaning up");
-      await containers.remove(container.id);
-    }
+    const releaser = createReleaser({
+      store,
+      say: (about, message) => console.log(`[holdfast] ${about.name}: ${message}`),
+      policy: { watchDurationMs: watchSeconds * 1000 },
+    });
+    await releaser.recover(signal);
+    await store.saveApp(app);
+
+    const deployment = Deployment.queue({
+      id: randomUUID(),
+      appId: app.id,
+      commitSha,
+      at: new Date(),
+    });
+    await releaser.release({
+      app,
+      deployment,
+      buildImage: (onLog) => buildImage({ app, deployment, repoPath, onLog, signal }),
+      onLog: (line) => console.log(line),
+      signal,
+    });
+    if (deployment.state !== "live") return 1;
+    console.log(`[holdfast] open ${publicUrl(app)}`);
+    return 0;
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    console.log("[holdfast] stopped early. The next run will finish or undo this release");
+    return 1;
   } finally {
-    if (result.image) await containers.removeImage(result.image);
+    await store.close();
+    await releaseLock();
   }
 }
 
 try {
   process.exitCode = await main();
 } catch (error) {
-  console.error(`[holdfast] ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`[holdfast] ${messageOf(error)}`);
   process.exitCode = 1;
 }
