@@ -10,6 +10,8 @@ export interface AppProps {
   dockerfilePath: string;
   containerPort: number;
   healthPath: string;
+  /** Where the app's environment variables are on this server. Only the path is stored. */
+  envFile?: string;
 }
 
 /**
@@ -24,6 +26,7 @@ export class App {
   readonly dockerfilePath: string;
   readonly containerPort: number;
   readonly healthPath: string;
+  readonly envFile: string | undefined;
 
   private constructor(props: AppProps) {
     this.id = props.id;
@@ -33,6 +36,7 @@ export class App {
     this.dockerfilePath = props.dockerfilePath;
     this.containerPort = props.containerPort;
     this.healthPath = props.healthPath;
+    this.envFile = props.envFile;
   }
 
   static create(props: AppProps): App {
@@ -61,6 +65,9 @@ export class App {
     // "//host/path" is a URL to another host, so a second slash is refused.
     if (!/^\/(?![/\\])\S*$/.test(props.healthPath)) {
       throw new DomainError('Health path must start with a single "/" and contain no spaces');
+    }
+    if (props.envFile !== undefined && !props.envFile.startsWith("/")) {
+      throw new DomainError("Env file must be an absolute path");
     }
     return new App(props);
   }

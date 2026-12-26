@@ -2,9 +2,12 @@ packages:
   - apps/*
   - packages/*
 
-# Install scripts are blocked unless allowed here. These all come with dockerode and are
-# for connecting to Docker over SSH, which Holdfast doesn't do: it uses the local socket.
+# Install scripts are blocked unless allowed here.
 allowBuilds:
+  # Prisma downloads its engine on first use instead.
+  "@prisma/engines": false
+  prisma: false
+  # These come with dockerode, for connecting to Docker over SSH. Holdfast uses the local socket.
   cpu-features: false
   protobufjs: false
   ssh2: false

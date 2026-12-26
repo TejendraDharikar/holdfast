@@ -1,0 +1,88 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DeploymentState {
+  queued
+  building
+  starting
+  checking
+  watching
+  live
+  superseded
+  build_failed
+  release_failed
+  rolled_back
+}
+
+enum IncidentOutcome {
+  release_failed
+  rolled_back
+}
+
+model App {
+  id             String       @id
+  name           String       @unique
+  repo           String
+  branch         String
+  dockerfilePath String
+  containerPort  Int
+  healthPath     String
+  /// The path only. The values never enter the database.
+  envFile        String?
+  deployments    Deployment[]
+  incidents      Incident[]
+}
+
+/// The migration adds two rules Prisma's schema can't express: per app, at most one "live"
+/// deployment and at most one in progress.
+model Deployment {
+  id                   String            @id @db.Uuid
+  appId                String
+  app                  App               @relation(fields: [appId], references: [id])
+  commitSha            String
+  /// A copy of the last event's state, so the database can enforce the rules above.
+  state                DeploymentState
+  restoredDeploymentId String?           @db.Uuid
+  events               DeploymentEvent[]
+  incident             Incident?
+
+  @@index([appId])
+}
+
+model DeploymentEvent {
+  deploymentId String          @db.Uuid
+  deployment   Deployment      @relation(fields: [deploymentId], references: [id])
+  position     Int
+  state        DeploymentState
+  at           DateTime        @db.Timestamptz(3)
+  reason       String?
+
+  @@id([deploymentId, position])
+}
+
+model Incident {
+  id                   String          @id @db.Uuid
+  appId                String
+  app                  App             @relation(fields: [appId], references: [id])
+  /// Unique, so recovering from a crash can never record the same failure twice.
+  deploymentId         String          @unique @db.Uuid
+  deployment           Deployment      @relation(fields: [deploymentId], references: [id])
+  commitSha            String
+  outcome              IncidentOutcome
+  reason               String
+  logs                 String
+  timeline             Json
+  restoredDeploymentId String?         @db.Uuid
+  openedAt             DateTime        @db.Timestamptz(3)
+
+  @@index([appId, openedAt])
+}

@@ -1,0 +1,39 @@
+# Holdfast's own services. The apps it deploys are started by the worker and are not listed here.
+name: holdfast
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: holdfast
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+      POSTGRES_DB: holdfast
+    ports:
+      - 127.0.0.1:5434:5432
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, holdfast]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    # Shares the server's network so its admin API can listen on 127.0.0.1 only. On a Docker
+    # network, every deployed app could reach that API, which has no password.
+    network_mode: host
+    # --resume keeps the routes added by the worker when Caddy restarts. caddy.json is only
+    # read the first time, or after its config volume is deleted.
+    command: caddy run --resume --config /etc/caddy/caddy.json
+    volumes:
+      - ./infra/caddy/caddy.json:/etc/caddy/caddy.json:ro
+      - caddy-config:/config
+      - caddy-data:/data
+
+volumes:
+  postgres:
+  caddy-config:
+  caddy-data:

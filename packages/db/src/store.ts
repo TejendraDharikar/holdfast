@@ -1,0 +1,158 @@
+import {
+  App,
+  Deployment,
+  type HistoryEntry,
+  Incident,
+  type IncidentProps,
+} from "@holdfast/core";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { type Prisma, PrismaClient } from "./generated/client.ts";
+
+const withEvents = { events: { orderBy: { position: "asc" } } } as const;
+type DeploymentRow = Prisma.DeploymentGetPayload<{ include: typeof withEvents }>;
+
+/** Everything Holdfast remembers. Each method is one all-or-nothing change. */
+export class Store {
+  private readonly prisma: PrismaClient;
+
+  constructor(databaseUrl: string) {
+    this.prisma = new PrismaClient({
+      adapter: new PrismaPg({ connectionString: databaseUrl }),
+    });
+  }
+
+  async close(): Promise<void> {
+    await this.prisma.$disconnect();
+  }
+
+  async saveApp(app: App): Promise<void> {
+    const { id } = app;
+    const data = {
+      name: app.name,
+      repo: app.repo,
+      branch: app.branch,
+      dockerfilePath: app.dockerfilePath,
+      containerPort: app.containerPort,
+      healthPath: app.healthPath,
+      envFile: app.envFile ?? null,
+    };
+    await this.prisma.app.upsert({ where: { id }, create: { id, ...data }, update: data });
+  }
+
+  async listApps(): Promise<App[]> {
+    const rows = await this.prisma.app.findMany({ orderBy: { name: "asc" } });
+    return rows.map(({ envFile, ...row }) =>
+      App.create(envFile === null ? row : { ...row, envFile }),
+    );
+  }
+
+  async saveDeployment(deployment: Deployment): Promise<void> {
+    await this.prisma.$transaction((tx) => write(tx, deployment));
+  }
+
+  /** Makes `next` the live version. There is never a moment with two live versions, or none. */
+  async saveNewLive(next: Deployment, previous: Deployment | undefined): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      if (previous) await write(tx, previous); // first, or the "one live" rule refuses `next`
+      await write(tx, next);
+    });
+  }
+
+  /** A failure and its incident are saved together, so neither can exist without the other. */
+  async saveFailure(deployment: Deployment, incident: Incident | undefined): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await write(tx, deployment);
+      if (!incident) return;
+      const { timeline, logs, reason, ...data } = incident.props;
+      await tx.incident.create({
+        data: {
+          ...data,
+          reason: withoutNulls(reason),
+          logs: withoutNulls(logs),
+          timeline: timeline.map((entry) => ({ ...entry, at: entry.at.toISOString() })),
+        },
+      });
+    });
+  }
+
+  async findDeployment(id: string): Promise<Deployment | undefined> {
+    const row = await this.prisma.deployment.findUnique({ where: { id }, include: withEvents });
+    return row ? toDeployment(row) : undefined;
+  }
+
+  async findLive(appId: string): Promise<Deployment | undefined> {
+    const row = await this.prisma.deployment.findFirst({
+      where: { appId, state: "live" },
+      include: withEvents,
+    });
+    return row ? toDeployment(row) : undefined;
+  }
+
+  async findInProgress(appId: string): Promise<Deployment | undefined> {
+    const row = await this.prisma.deployment.findFirst({
+      where: { appId, state: { in: ["building", "starting", "checking", "watching"] } },
+      include: withEvents,
+    });
+    return row ? toDeployment(row) : undefined;
+  }
+
+  /** Newest first. */
+  async listIncidents(appId: string): Promise<Incident[]> {
+    const rows = await this.prisma.incident.findMany({
+      where: { appId },
+      orderBy: { openedAt: "desc" },
+    });
+    return rows.map(({ restoredDeploymentId, timeline, ...row }) =>
+      Incident.restore({
+        ...row,
+        timeline: toTimeline(timeline),
+        ...(restoredDeploymentId === null ? {} : { restoredDeploymentId }),
+      } satisfies IncidentProps),
+    );
+  }
+}
+
+async function write(tx: Prisma.TransactionClient, deployment: Deployment): Promise<void> {
+  const { id, appId, commitSha, state } = deployment;
+  const restoredDeploymentId = deployment.restoredDeploymentId ?? null;
+  await tx.deployment.upsert({
+    where: { id },
+    create: { id, appId, commitSha, state, restoredDeploymentId },
+    update: { state, restoredDeploymentId },
+  });
+  // History is only ever added to, so entries that are already stored are skipped.
+  await tx.deploymentEvent.createMany({
+    data: deployment.history.map((entry, position) => ({
+      deploymentId: id,
+      position,
+      state: entry.state,
+      at: entry.at,
+      reason: entry.reason === undefined ? null : withoutNulls(entry.reason),
+    })),
+    skipDuplicates: true,
+  });
+}
+
+function toDeployment(row: DeploymentRow): Deployment {
+  return Deployment.restore({
+    id: row.id,
+    appId: row.appId,
+    commitSha: row.commitSha,
+    history: row.events.map(({ state, at, reason }) =>
+      reason === null ? { state, at } : { state, at, reason },
+    ),
+    ...(row.restoredDeploymentId === null
+      ? {}
+      : { restoredDeploymentId: row.restoredDeploymentId }),
+  });
+}
+
+function toTimeline(json: Prisma.JsonValue): HistoryEntry[] {
+  const entries = json as unknown as (Omit<HistoryEntry, "at"> & { at: string })[];
+  return entries.map((entry) => ({ ...entry, at: new Date(entry.at) }));
+}
+
+/** PostgreSQL text can't hold the NUL character, and a crashing app may well print one. */
+function withoutNulls(text: string): string {
+  return text.replaceAll("\0", "");
+}

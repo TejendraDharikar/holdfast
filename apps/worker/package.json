@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@holdfast/core": "workspace:*",
+    "@holdfast/db": "workspace:*",
     "dockerode": "^5.0.1"
   },
   "devDependencies": {

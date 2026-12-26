@@ -13,7 +13,10 @@
     "test:watch": "vitest",
     "check": "pnpm typecheck && pnpm test",
     "test:docker": "vitest run --config vitest.docker.config.ts",
-    "deploy:local": "node apps/worker/src/deploy-local.ts"
+    "deploy:local": "node --env-file-if-exists=.env apps/worker/src/deploy-local.ts",
+    "postinstall": "pnpm --filter @holdfast/db generate",
+    "services": "docker compose up -d --wait",
+    "db:migrate": "pnpm --filter @holdfast/db migrate"
   },
   "devDependencies": {
     "typescript": "6.0.3",
