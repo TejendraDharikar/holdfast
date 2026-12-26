@@ -5,7 +5,7 @@ import { type App, DEFAULT_HEALTH_POLICY, type HealthPolicy } from "@holdfast/co
 import type { Store } from "@holdfast/db";
 import { Containers } from "./containers.ts";
 import { httpCheck } from "./http-check.ts";
-import { Releaser } from "./releaser.ts";
+import { Releaser, type ReleaserParts } from "./releaser.ts";
 import { Router } from "./router.ts";
 
 const PROXY_URL = "http://127.0.0.1:8080";
@@ -14,7 +14,7 @@ const ROUTER_SETTINGS = { adminUrl: "http://127.0.0.1:2019", domain: "localhost"
 /** Connects the release logic to the real Docker, Caddy, database and clock. */
 export function createReleaser(input: {
   store: Store;
-  say: (app: App, message: string) => void;
+  say: ReleaserParts["say"];
   policy?: Partial<HealthPolicy>;
   watchIntervalMs?: number;
 }): Releaser {

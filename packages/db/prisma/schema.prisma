@@ -52,10 +52,31 @@ model Deployment {
   /// A copy of the last event's state, so the database can enforce the rules above.
   state                DeploymentState
   restoredDeploymentId String?           @db.Uuid
+  /// When the first event happened, to sort by.
+  queuedAt             DateTime          @db.Timestamptz(3)
   events               DeploymentEvent[]
+  logLines             LogLine[]
   incident             Incident?
 
-  @@index([appId])
+  @@index([appId, queuedAt])
+}
+
+enum LogKind {
+  /// Something Holdfast did
+  step
+  /// Printed by the build or the app
+  output
+}
+
+model LogLine {
+  deploymentId String     @db.Uuid
+  deployment   Deployment @relation(fields: [deploymentId], references: [id])
+  position     Int
+  kind         LogKind
+  text         String
+  at           DateTime   @db.Timestamptz(3)
+
+  @@id([deploymentId, position])
 }
 
 model DeploymentEvent {

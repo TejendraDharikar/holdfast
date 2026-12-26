@@ -149,6 +149,39 @@ describe("Store", () => {
   });
 });
 
+describe("log lines", () => {
+  it("are read in order from any position, and stored once", async () => {
+    const app = await newApp();
+    const d = building(app);
+    await store.saveDeployment(d);
+    expect(await store.lastLogPosition(d.id)).toBe(-1);
+
+    const lines = ["a", "b\0", "c"].map((text, position) => ({
+      position,
+      kind: position === 0 ? ("step" as const) : ("output" as const),
+      text,
+      at: at(position),
+    }));
+    await store.addLogLines(d.id, lines);
+    await store.addLogLines(d.id, lines.slice(2)); // sent again after a lost answer
+
+    const all = await store.readLogLines(d.id, -1, 10);
+    expect(all).toEqual([lines[0], { ...lines[1], text: "b" }, lines[2]]);
+    expect(await store.readLogLines(d.id, 0, 1)).toEqual([all[1]]);
+    expect(await store.lastLogPosition(d.id)).toBe(2);
+  });
+});
+
+it("lists the newest deployments and finds an incident by deployment", async () => {
+  const app = await newApp();
+  const queue = (seconds: number) =>
+    Deployment.queue({ id: randomUUID(), appId: app.id, commitSha: SHA, at: at(seconds) });
+  const [first, second, third] = [queue(1), queue(2), queue(3)];
+  for (const d of [second, third, first]) await store.addQueued(d);
+  expect(await store.listDeployments(app.id, 2)).toEqual([third, second]);
+  expect(await store.findIncident(first.id)).toBeUndefined();
+});
+
 describe("takeWorkerLock", () => {
   it("lets in one worker at a time", async () => {
     const release = await takeWorkerLock(database.url);

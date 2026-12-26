@@ -1,10 +1,10 @@
-import { fileURLToPath } from "node:url";
 import { Store, takeWorkerLock } from "@holdfast/db";
 import { listenForWork } from "@holdfast/queue";
 import { AppQueue } from "./app-queue.ts";
 import { buildImage } from "./build-image.ts";
 import { createReleaser } from "./create-releaser.ts";
-import { fetchBranch } from "./fetch-branch.ts";
+import { DATA_DIRECTORY, fetchBranch } from "./fetch-branch.ts";
+import { LogWriter } from "./log-writer.ts";
 import { messageOf } from "./releaser.ts";
 
 /** Finds work whose message was lost, and retries whatever failed. */
@@ -13,8 +13,6 @@ const SWEEP_INTERVAL_MS = 60_000;
 const databaseUrl = required("DATABASE_URL");
 const redisUrl = required("REDIS_URL");
 const githubToken = process.env["GITHUB_TOKEN"] || undefined;
-const dataDirectory =
-  process.env["HOLDFAST_DATA"] ?? fileURLToPath(new URL("../../../.data", import.meta.url));
 
 const watchSeconds = Number(process.env["WATCH_SECONDS"] || 300);
 if (!(watchSeconds > 0)) fail("WATCH_SECONDS must be a number above 0");
@@ -26,17 +24,22 @@ const say = (appId: string, message: string) => log(`${appId}: ${message}`);
 
 const releaseLock = await takeWorkerLock(databaseUrl);
 const store = new Store(databaseUrl);
+const logs = new LogWriter(store, (message) => log(message));
 const queue = new AppQueue({
   store,
   releaser: createReleaser({
     store,
-    say: (app, message) => say(app.id, message),
+    say: (app, message, deployment) => {
+      say(app.id, message);
+      if (deployment) logs.add(deployment.id, "step", message);
+    },
     policy: { watchDurationMs: watchSeconds * 1000 },
   }),
-  fetchBranch: (app) => fetchBranch(app, { dataDirectory, githubToken, signal }),
+  fetchBranch: (app) => fetchBranch(app, { dataDirectory: DATA_DIRECTORY, githubToken, signal }),
   buildImage: (input) => buildImage({ ...input, signal }),
   now: () => new Date(),
   say,
+  onOutput: (deployment, line) => logs.add(deployment.id, "output", line),
   signal,
 });
 
@@ -73,6 +76,7 @@ const shutDown = async () => {
   stop.abort();
   clearInterval(sweepTimer);
   await queue.idle();
+  await logs.flush();
   await stopListening();
   await store.close();
   await releaseLock();

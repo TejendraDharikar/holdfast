@@ -38,7 +38,8 @@ export interface ReleaserParts {
   now(): Date;
   /** Must reject when the signal is aborted. */
   sleep(ms: number, signal: AbortSignal | undefined): Promise<void>;
-  say(app: App, message: string): void;
+  /** `deployment` is missing for messages that are about the app as a whole. */
+  say(app: App, message: string, deployment?: Deployment): void;
   policy: HealthPolicy;
   startupIntervalMs: number;
   watchIntervalMs: number;
@@ -66,13 +67,13 @@ export class Releaser {
     signal?: AbortSignal | undefined;
   }): Promise<void> {
     const { app, deployment, buildImage, onLog, signal } = input;
-    const { store, containers, router, now, say } = this.parts;
+    const { store, containers, now, say } = this.parts;
     const env = await this.parts.readEnv(app);
     const redact = createRedactor(env);
 
     deployment.startBuild(now());
     await store.saveDeployment(deployment);
-    say(app, `building ${deployment.commitSha.slice(0, 7)}`);
+    say(app, `building ${deployment.commitSha.slice(0, 7)}`, deployment);
     let image: string;
     try {
       image = await buildImage((line) => onLog(redact(line)));
@@ -91,7 +92,24 @@ export class Releaser {
 
     deployment.startChecks(now());
     await store.saveDeployment(deployment);
-    say(app, "started, checking its health");
+    // Not waited for: it ends when the container is removed or `stopFollowing` is called.
+    const stopFollowing = containers.followLogs(app, deployment.id, (line) => onLog(redact(line)));
+    try {
+      await this.checkAndSwitch(app, deployment, url, redact, signal);
+    } finally {
+      stopFollowing();
+    }
+  }
+
+  private async checkAndSwitch(
+    app: App,
+    deployment: Deployment,
+    url: string,
+    redact: Redact,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const { store, router, now, say } = this.parts;
+    say(app, "started, checking its health", deployment);
     const problem = await this.waitUntilHealthy(app, deployment, url, signal);
     if (problem !== undefined) return this.fail(app, deployment, problem, redact);
 
@@ -102,7 +120,8 @@ export class Releaser {
     }
     deployment.startWatch(now());
     await store.saveDeployment(deployment);
-    say(app, `now gets the traffic, watching for ${this.parts.policy.watchDurationMs / 1000}s`);
+    const watchSeconds = this.parts.policy.watchDurationMs / 1000;
+    say(app, `now gets the traffic, watching for ${watchSeconds}s`, deployment);
     await this.watch(app, deployment, redact, signal);
   }
 
@@ -133,7 +152,7 @@ export class Releaser {
       const redact = await this.redactorFor(app);
       const container = await containers.find(app, unfinished.id);
       if (unfinished.state === "watching" && container?.running) {
-        say(app, "continuing the watch after a restart");
+        say(app, "continuing the watch after a restart", unfinished);
         // If the last worker stopped halfway through a rollback, this briefly sends traffic to
         // the bad version again, and the watch then rolls it back properly.
         await router.pointTo(app, container.url);
@@ -166,7 +185,7 @@ export class Releaser {
     previous?.supersede(now());
     await store.saveNewLive(deployment, previous);
     await containers.keepRunning(app, deployment.id);
-    say(app, `${deployment.commitSha.slice(0, 7)} is live`);
+    say(app, `${deployment.commitSha.slice(0, 7)} is live`, deployment);
     if (previous) await this.discard(app, previous.id);
   }
 
@@ -260,7 +279,7 @@ export class Releaser {
         ? undefined
         : Incident.open({ id: randomUUID(), deployment, logs, at: now() });
     await store.saveFailure(deployment, incident);
-    say(app, `${deployment.state}: ${deployment.failureReason}`);
+    say(app, `${deployment.state}: ${deployment.failureReason}`, deployment);
     await this.discard(app, deployment.id);
   }
 

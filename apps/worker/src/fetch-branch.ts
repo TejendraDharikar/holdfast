@@ -1,8 +1,13 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { App } from "@holdfast/core";
 import { runCommand } from "./run-command.ts";
 import { resolveCommit } from "./source.ts";
+
+/** Downloaded repos are kept here between releases. */
+export const DATA_DIRECTORY =
+  process.env["HOLDFAST_DATA"] ?? fileURLToPath(new URL("../../../.data", import.meta.url));
 
 export interface FetchedBranch {
   repoPath: string;

@@ -3,7 +3,6 @@ import {
   Deployment,
   type HistoryEntry,
   Incident,
-  type IncidentProps,
 } from "@holdfast/core";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { type Prisma, PrismaClient } from "./generated/client.ts";
@@ -11,6 +10,14 @@ import { type Prisma, PrismaClient } from "./generated/client.ts";
 const IN_PROGRESS = ["building", "starting", "checking", "watching"] as const;
 const withEvents = { events: { orderBy: { position: "asc" } } } as const;
 type DeploymentRow = Prisma.DeploymentGetPayload<{ include: typeof withEvents }>;
+
+export interface LogLine {
+  position: number;
+  /** "step" is something Holdfast did. "output" was printed by the build or the app. */
+  kind: "step" | "output";
+  text: string;
+  at: Date;
+}
 
 /** Everything Holdfast remembers. Each method is one all-or-nothing change. */
 export class Store {
@@ -55,7 +62,7 @@ export class Store {
     return this.prisma.$transaction(async (tx) => {
       const { id, appId, commitSha, state } = deployment;
       const { count } = await tx.deployment.createMany({
-        data: { id, appId, commitSha, state },
+        data: { id, appId, commitSha, state, queuedAt: deployment.history[0]!.at },
         skipDuplicates: true,
       });
       if (count === 0) return false;
@@ -68,11 +75,47 @@ export class Store {
   async listQueued(appId: string): Promise<Deployment[]> {
     const rows = await this.prisma.deployment.findMany({
       where: { appId, state: "queued" },
+      orderBy: { queuedAt: "asc" },
       include: withEvents,
     });
-    return rows
-      .map(toDeployment)
-      .sort((a, b) => a.history[0]!.at.getTime() - b.history[0]!.at.getTime());
+    return rows.map(toDeployment);
+  }
+
+  /** Newest first. */
+  async listDeployments(appId: string, limit: number): Promise<Deployment[]> {
+    const rows = await this.prisma.deployment.findMany({
+      where: { appId },
+      orderBy: { queuedAt: "desc" },
+      take: limit,
+      include: withEvents,
+    });
+    return rows.map(toDeployment);
+  }
+
+  async addLogLines(deploymentId: string, lines: readonly LogLine[]): Promise<void> {
+    await this.prisma.logLine.createMany({
+      data: lines.map((line) => ({ ...line, deploymentId, text: withoutNulls(line.text) })),
+      skipDuplicates: true,
+    });
+  }
+
+  /** The lines after `position`, in order. Use -1 to start at the beginning. */
+  async readLogLines(deploymentId: string, position: number, limit: number): Promise<LogLine[]> {
+    return this.prisma.logLine.findMany({
+      where: { deploymentId, position: { gt: position } },
+      orderBy: { position: "asc" },
+      take: limit,
+      select: { position: true, kind: true, text: true, at: true },
+    });
+  }
+
+  /** The position of the last stored line, or -1 when there are none. */
+  async lastLogPosition(deploymentId: string): Promise<number> {
+    const { _max } = await this.prisma.logLine.aggregate({
+      where: { deploymentId },
+      _max: { position: true },
+    });
+    return _max.position ?? -1;
   }
 
   /** Apps with a deployment that is waiting or unfinished. */
@@ -135,19 +178,19 @@ export class Store {
     return row ? toDeployment(row) : undefined;
   }
 
-  /** Newest first. */
-  async listIncidents(appId: string): Promise<Incident[]> {
+  /** Newest first. Without an app, this covers all of them. */
+  async listIncidents(appId?: string, limit = 50): Promise<Incident[]> {
     const rows = await this.prisma.incident.findMany({
-      where: { appId },
+      ...(appId === undefined ? {} : { where: { appId } }),
       orderBy: { openedAt: "desc" },
+      take: limit,
     });
-    return rows.map(({ restoredDeploymentId, timeline, ...row }) =>
-      Incident.restore({
-        ...row,
-        timeline: toTimeline(timeline),
-        ...(restoredDeploymentId === null ? {} : { restoredDeploymentId }),
-      } satisfies IncidentProps),
-    );
+    return rows.map(toIncident);
+  }
+
+  async findIncident(deploymentId: string): Promise<Incident | undefined> {
+    const row = await this.prisma.incident.findUnique({ where: { deploymentId } });
+    return row ? toIncident(row) : undefined;
   }
 }
 
@@ -156,7 +199,14 @@ async function write(tx: Prisma.TransactionClient, deployment: Deployment): Prom
   const restoredDeploymentId = deployment.restoredDeploymentId ?? null;
   await tx.deployment.upsert({
     where: { id },
-    create: { id, appId, commitSha, state, restoredDeploymentId },
+    create: {
+      id,
+      appId,
+      commitSha,
+      state,
+      restoredDeploymentId,
+      queuedAt: deployment.history[0]!.at,
+    },
     update: { state, restoredDeploymentId },
   });
   // History is only ever added to, so entries that are already stored are skipped.
@@ -187,6 +237,15 @@ function toDeployment(row: DeploymentRow): Deployment {
     ...(row.restoredDeploymentId === null
       ? {}
       : { restoredDeploymentId: row.restoredDeploymentId }),
+  });
+}
+
+function toIncident(row: Prisma.IncidentGetPayload<object>): Incident {
+  const { restoredDeploymentId, timeline, ...rest } = row;
+  return Incident.restore({
+    ...rest,
+    timeline: toTimeline(timeline),
+    ...(restoredDeploymentId === null ? {} : { restoredDeploymentId }),
   });
 }
 

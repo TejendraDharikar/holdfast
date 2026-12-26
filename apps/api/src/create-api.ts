@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { Deployment } from "@holdfast/core";
-import type { Store } from "@holdfast/db";
 import type { WorkNotifier } from "@holdfast/queue";
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import { z } from "zod";
+import { createDashboard, type DashboardParts } from "./dashboard.ts";
+import { requireOwnPage, Sessions } from "./session.ts";
 import { isSignedBy, looksLikeSignature } from "./signature.ts";
 
 const Push = z.object({
@@ -14,21 +15,38 @@ const Push = z.object({
 });
 
 export interface ApiParts {
-  store: Pick<Store, "listApps" | "addQueued">;
+  store: DashboardParts["store"];
   notifier: Pick<WorkNotifier, "notify">;
   webhookSecret: string;
+  dashboardPassword: string;
+  appUrl: DashboardParts["appUrl"];
   now(): Date;
   log(message: string): void;
 }
 
 export function createApi(parts: ApiParts): Express {
-  const { store, notifier, webhookSecret, now, log } = parts;
+  const { store, notifier, webhookSecret, dashboardPassword, appUrl, now, log } = parts;
   const api = express();
   api.disable("x-powered-by");
 
   api.get("/healthz", (_request, response) => {
     response.json({ ok: true });
   });
+
+  const wakeWorker = async (appId: string) => {
+    try {
+      await notifier.notify(appId);
+    } catch {
+      // The deployment is saved, and the worker also looks for work every minute.
+      log(`${appId}: could not reach Redis, the worker will notice later`);
+    }
+  };
+
+  const sessions = new Sessions({ password: dashboardPassword, secret: webhookSecret, now });
+  api.use("/api", requireOwnPage);
+  api.post("/api/session", express.json({ limit: "1kb" }), sessions.signIn);
+  api.delete("/api/session", sessions.signOut);
+  api.use("/api", sessions.require, createDashboard({ store, wakeWorker, appUrl, now, log }));
 
   // Refused before reading the body, so strangers can't make the API hold megabytes in memory.
   const requireSignature: RequestHandler = (request, response, next) => {
@@ -79,12 +97,7 @@ export function createApi(parts: ApiParts): Express {
         const isNew = await store.addQueued(deployment);
         if (isNew) queued.push(deployment.id);
         log(`${app.id}: ${isNew ? "queued" : "already have"} ${after.slice(0, 7)}`);
-        try {
-          await notifier.notify(app.id);
-        } catch {
-          // The deployment is saved, and the worker also looks for work every minute.
-          log(`${app.id}: could not reach Redis, the worker will notice later`);
-        }
+        await wakeWorker(app.id);
       }
       response.status(202).json({ queued });
     },

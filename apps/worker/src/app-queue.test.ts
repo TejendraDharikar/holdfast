@@ -68,6 +68,7 @@ function createWorld(appIds = ["shop"]) {
     },
     now,
     say: (_id, message) => void (message.startsWith("will try") && log.push(message)),
+    onOutput: () => {},
     signal: stop.signal,
   };
   const queue = new AppQueue(parts);

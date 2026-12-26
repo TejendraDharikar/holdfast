@@ -6,6 +6,7 @@ import { Store, takeWorkerLock } from "@holdfast/db";
 import { APP_OPTIONS, APP_USAGE, appFromOptions, fromUserFolder } from "./app-options.ts";
 import { buildImage } from "./build-image.ts";
 import { createReleaser, publicUrl } from "./create-releaser.ts";
+import { LogWriter } from "./log-writer.ts";
 import { messageOf } from "./releaser.ts";
 import { resolveCommit } from "./source.ts";
 
@@ -44,6 +45,7 @@ async function main(): Promise<number> {
 
   const releaseLock = await takeWorkerLock(databaseUrl);
   const store = new Store(databaseUrl);
+  const logs = new LogWriter(store, (message) => console.error(`[holdfast] ${message}`));
   try {
     const existing = await store.findApp(app.id);
     if (existing && existing.repo !== app.repo) {
@@ -51,7 +53,10 @@ async function main(): Promise<number> {
     }
     const releaser = createReleaser({
       store,
-      say: (about, message) => console.log(`[holdfast] ${about.name}: ${message}`),
+      say: (about, message, deployment) => {
+        console.log(`[holdfast] ${about.name}: ${message}`);
+        if (deployment) logs.add(deployment.id, "step", message);
+      },
       policy: { watchDurationMs: watchSeconds * 1000 },
     });
     await releaser.recover(signal);
@@ -67,7 +72,10 @@ async function main(): Promise<number> {
       app,
       deployment,
       buildImage: (onLog) => buildImage({ app, deployment, repoPath, onLog, signal }),
-      onLog: (line) => console.log(line),
+      onLog: (line) => {
+        console.log(line);
+        logs.add(deployment.id, "output", line);
+      },
       signal,
     });
     if (deployment.state !== "live") return 1;
@@ -78,6 +86,7 @@ async function main(): Promise<number> {
     console.log("[holdfast] stopped early. The next run will finish or undo this release");
     return 1;
   } finally {
+    await logs.flush();
     await store.close();
     await releaseLock();
   }

@@ -1,4 +1,6 @@
 import { randomInt } from "node:crypto";
+import { createInterface } from "node:readline";
+import { PassThrough } from "node:stream";
 import type { App } from "@holdfast/core";
 import Docker from "dockerode";
 
@@ -98,6 +100,36 @@ export class Containers {
       this.get(app, deploymentId).logs({ follow: false, stdout: true, stderr: true, tail: 1000 }),
     );
     return output ? joinLogFrames(output) : "";
+  }
+
+  /**
+   * Reports what the app prints, line by line, until it stops or the returned function is called.
+   * Nice to have while watching a release, so a problem here is ignored.
+   */
+  followLogs(app: App, deploymentId: string, onLine: (line: string) => void): () => void {
+    let stopped = false;
+    let source: (NodeJS.ReadableStream & { destroy?: () => void }) | undefined;
+    const outputs = [new PassThrough(), new PassThrough()] as const;
+    for (const output of outputs) {
+      createInterface({ input: output, crlfDelay: Infinity }).on("line", (line) => {
+        if (!stopped) onLine(line);
+      });
+    }
+    this.get(app, deploymentId)
+      .logs({ follow: true, stdout: true, stderr: true })
+      .then((stream) => {
+        source = stream;
+        if (stopped) return source.destroy?.();
+        stream.on("error", () => {});
+        stream.once("close", () => outputs.forEach((output) => output.end()));
+        // Docker mixes stdout and stderr into one stream. This separates them again.
+        this.docker.modem.demuxStream(stream, ...outputs);
+      })
+      .catch(() => {});
+    return () => {
+      stopped = true;
+      source?.destroy?.();
+    };
   }
 
   /**

@@ -22,6 +22,8 @@ export interface AppQueueParts {
   }): Promise<string>;
   now(): Date;
   say(appId: string, message: string): void;
+  /** One line printed by the build or the app. Secrets are already removed. */
+  onOutput(deployment: Deployment, line: string): void;
   signal: AbortSignal;
 }
 
@@ -117,7 +119,7 @@ export class AppQueue {
         this.oneBuildAtATime(() =>
           buildImage({ app, deployment, repoPath: branch.repoPath, onLog }),
         ),
-      onLog: (line) => this.parts.say(appId, line),
+      onLog: (line) => this.parts.onOutput(deployment, line),
       signal,
     });
     return true;

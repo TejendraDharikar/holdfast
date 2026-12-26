@@ -38,6 +38,7 @@ function createWorld() {
     incidents,
     traffic: undefined as string | undefined,
     startsHealthy: true,
+    stoppedFollowing: [] as string[],
     broken: new Set<Part>(),
     at: (when: number, action: () => void) => void events.push({ at: when, action }),
     seconds: () => seconds,
@@ -76,6 +77,10 @@ function createWorld() {
       },
       find: async (_app, id) => containers.get(id),
       readLogs: async (_app, id) => (containers.has(id) ? `logs of ${id}: ${SECRET}` : ""),
+      followLogs: (_app, id, onLine) => {
+        onLine(`${id} says ${SECRET}`);
+        return () => void world.stoppedFollowing.push(id);
+      },
       keepRunning: async (_app, id) => void log.push(`keep ${id} running`),
       startAgain: async (_app, id) => {
         containers.get(id)!.running = true;
@@ -194,6 +199,13 @@ describe("a release", () => {
     expect(world.incidents).toEqual([]);
   });
 
+  it("shows what the app prints until the release is over, without secrets", async () => {
+    const world = createWorld();
+    const { output } = await world.release();
+    expect(output).toEqual(["building with [redacted]", "new says [redacted]"]);
+    expect(world.stoppedFollowing).toEqual([NEW]);
+  });
+
   it("never gets traffic when the build fails, and opens no incident", async () => {
     const world = createWorld();
     world.addLive();
@@ -203,7 +215,7 @@ describe("a release", () => {
     expect(deployment.state).toBe("build_failed");
     expect(world.log).toEqual(["new is build_failed"]);
     expect(world.incidents).toEqual([]);
-    expect(output).toEqual(["building with [redacted]"]);
+    expect(output).toEqual(["building with [redacted]"]); // nothing ran, so the app said nothing
     expect(deployment.failureReason).toBe("build is broken ([redacted])");
   });
 

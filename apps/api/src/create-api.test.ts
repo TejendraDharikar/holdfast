@@ -35,6 +35,7 @@ async function start(options: { redisDown?: boolean; databaseDown?: boolean } = 
         saved.set(deployment.id, deployment);
         return true;
       },
+      ...unused,
     },
     notifier: {
       notify: async (appId) => {
@@ -43,6 +44,8 @@ async function start(options: { redisDown?: boolean; databaseDown?: boolean } = 
       },
     },
     webhookSecret: SECRET,
+    dashboardPassword: "not used in this file",
+    appUrl: () => "",
     now: () => new Date(0),
     log: (message) => logs.push(message),
   });
@@ -73,6 +76,18 @@ async function start(options: { redisDown?: boolean; databaseDown?: boolean } = 
   };
   return { url, send, saved, notified, logs };
 }
+
+/** The webhook must not need any of these. The dashboard has its own tests. */
+const notUsed = () => Promise.reject(new Error("not used here"));
+const unused = {
+  findApp: notUsed,
+  findLive: notUsed,
+  listDeployments: notUsed,
+  findDeployment: notUsed,
+  listIncidents: notUsed,
+  findIncident: notUsed,
+  readLogLines: notUsed,
+};
 
 const push = (changes: object = {}) => ({
   ref: "refs/heads/main",
