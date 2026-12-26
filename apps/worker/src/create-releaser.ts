@@ -9,7 +9,13 @@ import { Releaser, type ReleaserParts } from "./releaser.ts";
 import { Router } from "./router.ts";
 
 const PROXY_URL = "http://127.0.0.1:8080";
-const ROUTER_SETTINGS = { adminUrl: "http://127.0.0.1:2019", domain: "localhost" };
+const CADDY_ADMIN_URL = "http://127.0.0.1:2019";
+
+/**
+ * The address apps are served under: https://example.com means https://<app>.example.com. The
+ * API reads the same setting for its links, so the two can't disagree.
+ */
+const APPS_ORIGIN = new URL(process.env["APPS_ORIGIN"] || "http://localhost:8080");
 
 /** Connects the release logic to the real Docker, Caddy, database and clock. */
 export function createReleaser(input: {
@@ -18,7 +24,7 @@ export function createReleaser(input: {
   policy?: Partial<HealthPolicy>;
   watchIntervalMs?: number;
 }): Releaser {
-  const router = new Router(ROUTER_SETTINGS);
+  const router = createRouter();
   return new Releaser({
     store: input.store,
     containers: new Containers(),
@@ -39,7 +45,11 @@ export function createReleaser(input: {
 }
 
 export function publicUrl(app: App): string {
-  const url = new URL(PROXY_URL);
-  url.hostname = new Router(ROUTER_SETTINGS).hostname(app);
+  const url = new URL(APPS_ORIGIN);
+  url.hostname = createRouter().hostname(app);
   return url.origin;
+}
+
+function createRouter(): Router {
+  return new Router({ adminUrl: CADDY_ADMIN_URL, domain: APPS_ORIGIN.hostname });
 }

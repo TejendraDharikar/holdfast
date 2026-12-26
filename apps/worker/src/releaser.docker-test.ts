@@ -96,7 +96,10 @@ async function release(app: App, commitSha: string, onTraffic?: () => Promise<un
     policy,
     watchIntervalMs: 300,
     say: (_app, message) => {
-      if (message.startsWith("now gets the traffic")) reaction = onTraffic?.();
+      if (message.startsWith("now gets the traffic")) {
+        reaction = onTraffic?.();
+        reaction?.catch(() => {}); // reported below, once the release is done
+      }
     },
   });
   await releaser.release({
@@ -109,14 +112,31 @@ async function release(app: App, commitSha: string, onTraffic?: () => Promise<un
   return deployment;
 }
 
-/** What someone opening the app's address gets: "200 v1". */
-function visit(app: App, path = "/"): Promise<string> {
+/**
+ * What someone opening the app's address gets: "200 v1". Tries again when the connection is cut,
+ * as a browser does, because Caddy closes connections while any app's route changes.
+ */
+async function visit(app: App, path = "/"): Promise<string> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await visitOnce(app, path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ECONNRESET" || tries === 5) throw error;
+    }
+  }
+}
+
+function visitOnce(app: App, path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const headers = { Host: router.hostname(app) };
     get(`http://127.0.0.1:8080${path}`, { headers, agent: false }, async (response) => {
-      let body = "";
-      for await (const chunk of response) body += chunk;
-      resolve(`${response.statusCode} ${body.trim()}`);
+      try {
+        let body = "";
+        for await (const chunk of response) body += chunk;
+        resolve(`${response.statusCode} ${body.trim()}`);
+      } catch (error) {
+        reject(error);
+      }
     }).on("error", reject);
   });
 }
