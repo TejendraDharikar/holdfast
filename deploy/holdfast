@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# The "holdfast" command on a server.
+set -euo pipefail
+cd_and_run_as_worker() {
+  local from=$PWD
+  cd /opt/holdfast
+  runuser -u holdfast-worker -- env HOME=/var/lib/holdfast HOLDFAST_DATA=/var/lib/holdfast \
+    INIT_CWD="$from" node --env-file=.env "$@"
+}
+
+if [[ $EUID -ne 0 ]]; then
+  echo "Run this with sudo" >&2
+  exit 1
+fi
+
+case ${1:-} in
+  add) cd_and_run_as_worker apps/worker/src/add-app.ts "${@:2}" ;;
+  logs) journalctl -u 'holdfast-*' -n 100 -f ;;
+  status) systemctl --no-pager status 'holdfast-*' --lines=0 ;;
+  password) sed -n 's/^DASHBOARD_PASSWORD=//p' /opt/holdfast/.env ;;
+  webhook-secret) sed -n 's/^GITHUB_WEBHOOK_SECRET=//p' /opt/holdfast/.env ;;
+  backup) /opt/holdfast/deploy/backup.sh ;;
+  restore) /opt/holdfast/deploy/restore.sh "${@:2}" ;;
+  *)
+    cat <<'USAGE'
+Usage: sudo holdfast <command>
+
+  add <owner/repo>   deploy a GitHub repo on every push. Has more options, see "add" alone
+  status             show whether everything is running
+  logs               follow what Holdfast is doing
+  password           show the dashboard password
+  webhook-secret     show the secret to enter on GitHub
+  backup             back up the database now. This also happens every night
+  restore <file>     go back to a backup from /var/backups/holdfast
+USAGE
+    ;;
+esac

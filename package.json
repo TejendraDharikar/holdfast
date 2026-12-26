@@ -16,7 +16,7 @@
     "worker": "node --env-file-if-exists=.env apps/worker/src/main.ts",
     "api": "node --env-file-if-exists=.env apps/api/src/main.ts",
     "web": "pnpm --filter @holdfast/web dev",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "tsc -p . && pnpm -r typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:docker": "vitest run --config vitest.docker.config.ts",
@@ -24,6 +24,7 @@
     "postinstall": "pnpm --filter @holdfast/db generate"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "typescript": "6.0.3",
     "vitest": "^5.1.2"
   }

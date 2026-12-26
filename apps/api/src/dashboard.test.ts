@@ -139,6 +139,15 @@ describe("signing in", () => {
   });
 });
 
+it("allows certificates for apps that exist, and nothing else", async () => {
+  const { url } = await start();
+  const ask = async (query: string) => (await fetch(`${url}/internal/certificate${query}`)).status;
+  expect(await ask("?domain=shop.example.com")).toBe(200);
+  for (const query of ["?domain=other.example.com", "?domain=shop.evil.com", "?domain=", ""]) {
+    expect(await ask(query), query).toBe(404);
+  }
+});
+
 describe("pages", () => {
   it("shows apps with their live and latest deployment, but not where secrets are", async () => {
     const { call, deployments } = await start();

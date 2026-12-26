@@ -1,0 +1,25 @@
+[Unit]
+Description=Holdfast: builds and releases apps
+Requires=holdfast-services.service
+After=holdfast-services.service
+StartLimitIntervalSec=0
+
+[Service]
+# The only part of Holdfast that may use Docker, which is as powerful as root.
+User=holdfast-worker
+WorkingDirectory=/opt/holdfast
+StateDirectory=holdfast
+Environment=HOME=/var/lib/holdfast HOLDFAST_DATA=/var/lib/holdfast NODE_ENV=production
+ExecStart=@NODE@ --env-file=.env apps/worker/src/main.ts
+Restart=always
+RestartSec=5
+# Only the worker itself is told to stop. It then stops a running build in an orderly way.
+KillMode=mixed
+TimeoutStopSec=60
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

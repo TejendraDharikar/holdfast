@@ -6,6 +6,7 @@
         "holdfast": {
           "listen": ["127.0.0.1:8080"],
           "automatic_https": { "disable": true },
+          "trusted_proxies": { "source": "static", "ranges": ["127.0.0.1/32"] },
           "routes": [
             {
               "handle": [

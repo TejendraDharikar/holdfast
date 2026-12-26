@@ -1,0 +1,8 @@
+[Unit]
+Description=Holdfast: database backup
+Requires=holdfast-services.service
+After=holdfast-services.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/holdfast/deploy/backup.sh

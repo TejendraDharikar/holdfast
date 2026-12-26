@@ -1,0 +1,23 @@
+[Unit]
+Description=Holdfast: webhooks and dashboard data
+Requires=holdfast-services.service
+After=holdfast-services.service
+StartLimitIntervalSec=0
+
+[Service]
+User=holdfast-api
+WorkingDirectory=/opt/holdfast
+Environment=NODE_ENV=production
+ExecStart=@NODE@ --env-file=.env apps/api/src/main.ts
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/run/docker.sock
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

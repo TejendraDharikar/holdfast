@@ -1,0 +1,11 @@
+[Unit]
+Description=Holdfast: daily database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15min
+# Catches up after the server was off at that time.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

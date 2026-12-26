@@ -32,6 +32,7 @@ describe("App", () => {
     { name: "My App" },
     { name: "-app" },
     { name: "app-" },
+    { name: "holdfast" },
     { name: "a".repeat(64) },
     { repo: "my-portfolio" },
     { repo: "https://github.com/octocat/my-portfolio" },

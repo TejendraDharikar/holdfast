@@ -1,0 +1,21 @@
+[Unit]
+Description=Holdfast: dashboard
+After=holdfast-api.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# A temporary user that owns nothing. The dashboard needs no secrets: it only talks to the API.
+DynamicUser=yes
+WorkingDirectory=/opt/holdfast/apps/web
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+ExecStart=@NODE@ node_modules/next/dist/bin/next start -H 127.0.0.1 -p 4300
+Restart=always
+RestartSec=5
+PrivateDevices=yes
+ProtectHome=yes
+InaccessiblePaths=/run/docker.sock
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

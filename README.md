@@ -4,7 +4,7 @@
 
 Holdfast deploys your apps to one server when you push to GitHub. If a new version breaks, it puts the last good one back by itself and records what went wrong.
 
-It is a learning project, built to understand what happens inside tools like Vercel or Kubernetes. It runs on a development machine today. Running it on a public server is the next step.
+It is a learning project, built to understand what happens inside tools like Vercel or Kubernetes. It runs on your own computer or on a small Ubuntu server.
 
 ![A release in progress: five of six stages reached, with live logs](docs/release.png)
 
@@ -67,6 +67,36 @@ To deploy on every push, add a webhook in the repo's settings on GitHub:
 
 GitHub can't reach `localhost`, so on a development machine you need a tunnel to port 4200. Private repos also need a `GITHUB_TOKEN` in `.env`.
 
+## Run it on a server
+
+You need a new Ubuntu 24.04 server that is used for nothing else, preferably with 4 GB of memory or more, and a domain with two DNS records that point to it:
+
+| Type | Name | Value |
+|---|---|---|
+| A | `holdfast.example.com` | the server's IP address |
+| A | `*.example.com` | the server's IP address |
+
+Sign in to the server with an SSH key, then run as root:
+
+```bash
+git clone https://github.com/TejendraDharikar/holdfast.git /opt/holdfast
+/opt/holdfast/deploy/setup.sh example.com
+```
+
+This installs Docker and Node.js, turns on a firewall and automatic security updates, turns off SSH passwords if you have a key, creates the secrets, and starts everything. Then:
+
+```bash
+holdfast password                 # for https://holdfast.example.com
+holdfast webhook-secret           # for the webhook on GitHub
+holdfast add owner/my-app         # served at https://my-app.example.com
+```
+
+The webhook's address is `https://holdfast.example.com/webhooks/github`. To update Holdfast, run `cd /opt/holdfast && git pull && deploy/setup.sh`. Your apps keep running, but visitors can get errors for a few seconds if Caddy's settings changed.
+
+The database is backed up every night to `/var/backups/holdfast`, and the newest 14 copies are kept. They are on the same server, so copy them somewhere else too. `holdfast restore <file>` goes back to one.
+
+On every push, CI runs [`rehearse.sh`](deploy/rehearse.sh): it sets up a fresh Ubuntu machine, deploys an app, breaks it, and restores a backup.
+
 ## How it fits together
 
 ```mermaid
@@ -89,6 +119,7 @@ flowchart LR
 | `apps/api` | Webhooks, login, and the dashboard's data and live log stream |
 | `apps/worker` | Builds, releases, health checks and rollbacks. The only part that uses Docker |
 | `apps/web` | The dashboard, in Next.js |
+| `deploy` | Server setup, system services and backups |
 
 To follow one release through the code, start at [`releaser.ts`](apps/worker/src/releaser.ts).
 
@@ -126,6 +157,7 @@ stateDiagram-v2
 
 - Only the worker uses the Docker socket. Whoever controls that socket is root on the server.
 - The API, databases, app containers and Caddy's admin API listen on `127.0.0.1` only.
+- On a server, only SSH, HTTP and HTTPS are open. Only names of apps you added get a certificate.
 - Webhooks need a valid GitHub signature. The dashboard needs a password of at least 16 characters.
 - App containers have limits on memory, processes and log size, and can't gain new privileges.
 - An app's environment values are hidden in logs and incidents. This matches exact values of six characters or more, so short or encoded secrets still get through.

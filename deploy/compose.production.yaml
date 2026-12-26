@@ -1,0 +1,7 @@
+# Used together with ../compose.yaml on a server. See setup.sh.
+services:
+  caddy:
+    volumes: !override
+      - /etc/holdfast/caddy.json:/etc/caddy/caddy.json:ro
+      - caddy-config:/config
+      - caddy-data:/data

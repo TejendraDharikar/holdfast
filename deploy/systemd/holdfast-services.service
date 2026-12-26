@@ -1,0 +1,17 @@
+[Unit]
+Description=Holdfast: PostgreSQL, Redis and Caddy
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/holdfast
+ExecStart=/usr/bin/docker compose -f compose.yaml -f deploy/compose.production.yaml up -d --wait
+TimeoutStartSec=300
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

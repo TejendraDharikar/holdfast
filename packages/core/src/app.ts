@@ -45,6 +45,9 @@ export class App {
         "App name must be 1-63 lowercase letters, digits or hyphens, and not start or end with a hyphen",
       );
     }
+    if (props.name === "holdfast") {
+      throw new DomainError("The name holdfast is reserved for the dashboard's own address");
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/.test(props.repo)) {
       throw new DomainError('Repo must look like "owner/name"');
     }

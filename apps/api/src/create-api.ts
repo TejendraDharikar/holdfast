@@ -33,6 +33,14 @@ export function createApi(parts: ApiParts): Express {
     response.json({ ok: true });
   });
 
+  // Caddy asks this before it requests a certificate. Otherwise anyone could point thousands of
+  // made-up addresses at the server and use up Let's Encrypt's weekly limit. It isn't reachable
+  // from the internet, because Caddy only passes on the webhook path and the dashboard.
+  api.get("/internal/certificate", async (request, response) => {
+    const allowed = (await store.listApps()).map((app) => new URL(appUrl(app)).hostname);
+    response.status(allowed.includes(String(request.query["domain"])) ? 200 : 404).end();
+  });
+
   const wakeWorker = async (appId: string) => {
     try {
       await notifier.notify(appId);

@@ -54,3 +54,23 @@ jobs:
       - name: Show what the services printed
         if: failure()
         run: docker compose logs --tail=100
+
+  server-setup:
+    name: Set up a server, deploy, roll back and restore a backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner has its own Node.js and Docker. Removing Node.js tests that part of the setup.
+      - run: |
+          sudo rm -f /usr/local/bin/{node,npm,npx,corepack,pnpm}
+          sudo cp -r . /opt/holdfast
+          sudo chown -R root:root /opt/holdfast
+      - run: sudo env -i CI=true PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root /opt/holdfast/deploy/rehearse.sh
+      - name: Show the logs
+        if: failure()
+        run: |
+          sudo journalctl -u 'holdfast-*' -n 200 --no-pager
+          sudo docker logs --tail=50 holdfast-caddy-1
