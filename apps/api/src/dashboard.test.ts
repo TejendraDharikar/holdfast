@@ -21,6 +21,9 @@ const shop = App.create({
   envFile: "/etc/secret-place/shop.env",
 });
 
+const { envFile: _envFile, ...shopProps } = shop;
+const localApp = App.create({ ...shopProps, id: "local", name: "local", repo: "local/local" });
+
 async function start() {
   const deployments: Deployment[] = [];
   const lines: LogLine[] = [];
@@ -30,7 +33,7 @@ async function start() {
   const api = createApi({
     store: {
       listApps: async () => [shop],
-      findApp: async (id) => (id === shop.id ? shop : undefined),
+      findApp: async (id) => [shop, localApp].find((app) => app.id === id),
       findLive: async () => deployments.find((d) => d.state === "live"),
       listDeployments: async (_id, limit) => deployments.toReversed().slice(0, limit),
       findDeployment: async (id) => deployments.find((d) => d.id === id),
@@ -189,6 +192,13 @@ describe("deploying again", () => {
     const second = await call("/api/apps/shop/deployments", post);
     expect(await second.json()).toEqual({ id });
     expect(deployments).toHaveLength(2);
+  });
+
+  it("is refused for an app the worker can't fetch", async () => {
+    const { call, deployments } = await start();
+    deployments.push(deployment());
+    expect((await call("/api/apps/local/deployments", post)).status).toBe(409);
+    expect(deployments).toHaveLength(1);
   });
 
   it("explains when there is nothing to deploy yet", async () => {

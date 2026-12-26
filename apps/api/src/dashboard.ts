@@ -50,6 +50,7 @@ export function createDashboard(parts: DashboardParts): Router {
     name: app.name,
     repo: app.repo,
     branch: app.branch,
+    fromGitHub: isFromGitHub(app),
     url: parts.appUrl(app),
   });
 
@@ -95,6 +96,10 @@ export function createDashboard(parts: DashboardParts): Router {
   router.post("/apps/:id/deployments", async (request, response) => {
     const app = await store.findApp(request.params.id);
     if (!app) return notFound(response);
+    if (!isFromGitHub(app)) {
+      response.status(409).json({ error: "Deploy this app with pnpm deploy:local" });
+      return;
+    }
     const [latest] = await store.listDeployments(app.id, 1);
     if (!latest) {
       response.status(409).json({ error: "Nothing was deployed yet. Push a commit first" });
@@ -201,6 +206,7 @@ async function findDeployment(store: DashboardParts["store"], request: Request) 
   return UUID.test(id) ? store.findDeployment(id) : undefined;
 }
 
+const isFromGitHub = (app: App) => !app.repo.startsWith("local/");
 const isSettled = ({ state }: Deployment) => state === "live" || isFinished(state);
 
 function viewDeployment(deployment: Deployment): DeploymentView {

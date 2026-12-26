@@ -8,3 +8,4 @@ coverage/
 !.env.example
 packages/db/src/generated/
 .data/
+next-env.d.ts

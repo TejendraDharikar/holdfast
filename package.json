@@ -19,7 +19,8 @@
     "db:migrate": "pnpm --filter @holdfast/db migrate",
     "api": "node --env-file-if-exists=.env apps/api/src/main.ts",
     "worker": "node --env-file-if-exists=.env apps/worker/src/main.ts",
-    "app:add": "node --env-file-if-exists=.env apps/worker/src/add-app.ts"
+    "app:add": "node --env-file-if-exists=.env apps/worker/src/add-app.ts",
+    "web": "pnpm --filter @holdfast/web dev"
   },
   "devDependencies": {
     "typescript": "6.0.3",

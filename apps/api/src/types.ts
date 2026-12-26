@@ -23,6 +23,8 @@ export interface AppView {
   name: string;
   repo: string;
   branch: string;
+  /** False for apps from `pnpm deploy:local`, which only that command can deploy. */
+  fromGitHub: boolean;
   url: string;
 }
 

@@ -279,7 +279,8 @@ export class Releaser {
         ? undefined
         : Incident.open({ id: randomUUID(), deployment, logs, at: now() });
     await store.saveFailure(deployment, incident);
-    say(app, `${deployment.state}: ${deployment.failureReason}`, deployment);
+    const outcome = deployment.state.replaceAll("_", " ");
+    say(app, `${outcome}: ${deployment.failureReason}`, deployment);
     await this.discard(app, deployment.id);
   }
 
