@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  // No ambient types: `process`, `console` and other Node globals fail to compile in the domain.
+  "compilerOptions": { "types": [] },
+  "include": ["src"]
+}
