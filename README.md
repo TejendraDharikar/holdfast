@@ -169,6 +169,7 @@ Holdfast builds and runs the code you give it. Only use it with **repos you trus
 - **Rollback restores code, not data.** If a release changes the database, the old version must still work with the new structure.
 - **Switching isn't perfectly lossless.** Caddy closes open connections when its settings change. In a load test with about 20,000 requests on new connections, 12 failed across 30 switches.
 - **An app that fails every second check passes**, because it never fails three times in a row.
+- **If the server restarts during the five-minute watch**, the new version is rolled back, because it was never proven. Press "Deploy again" on the dashboard to retry it.
 - **After a release is live**, Docker restarts it if it crashes, but Holdfast no longer checks it.
 - **Release logs** stop at 5,000 lines each, and old ones are never deleted.
 - One server, one user, and apps with a Dockerfile only.

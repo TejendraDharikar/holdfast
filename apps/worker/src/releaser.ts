@@ -160,7 +160,9 @@ export class Releaser {
       }
       const reason =
         unfinished.state === "watching"
-          ? (container?.exit ?? "The container disappeared while Holdfast was not running")
+          ? // Nobody saw it stop, so this must not blame the app: a power cut looks like a crash.
+            "The new version was no longer running when Holdfast started again. The server may " +
+            `have restarted, or the app stopped by itself. ${container?.exit ?? "Its container is gone"}`
           : `Holdfast stopped while this release was ${unfinished.state}`;
       await this.fail(app, unfinished, reason, redact);
     }

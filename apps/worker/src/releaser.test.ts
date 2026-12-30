@@ -385,6 +385,7 @@ describe("recovery after the worker stopped", () => {
     await world.releaser.recover();
     expect(unfinished.state).toBe("rolled_back");
     expect(world.traffic).toBe(OLD);
+    expect(unfinished.failureReason).toMatch(/server may have restarted.*exited with code 1$/);
   });
 
   it("stopping during a watch records nothing, so it can continue later", async () => {
