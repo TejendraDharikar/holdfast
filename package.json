@@ -10,6 +10,7 @@
   "scripts": {
     "env:create": "node scripts/create-env.ts",
     "services": "docker compose up -d --wait",
+    "monitoring": "docker compose up -d --wait prometheus grafana blackbox node-exporter",
     "db:migrate": "pnpm --filter @holdfast/db migrate",
     "app:add": "node --env-file-if-exists=.env apps/worker/src/add-app.ts",
     "deploy:local": "node --env-file-if-exists=.env apps/worker/src/deploy-local.ts",
@@ -20,6 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:docker": "vitest run --config vitest.docker.config.ts",
+    "test:alerts": "docker run --rm --network none -v ./infra/monitoring/prometheus:/p:ro --entrypoint sh prom/prometheus:v3.17.0 -c 'promtool check config /p/prometheus.yml && promtool test rules /p/alerts.test.yml'",
     "check": "pnpm typecheck && pnpm test",
     "postinstall": "pnpm --filter @holdfast/db generate"
   },

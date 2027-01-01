@@ -47,7 +47,102 @@ services:
       - caddy-config:/config
       - caddy-data:/data
 
+  # Monitoring is optional: `pnpm monitoring` starts these four. They share the server's network
+  # because what they read only listens on 127.0.0.1, and so do they.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.listen-address=127.0.0.1:9090
+      - --storage.tsdb.path=/prometheus
+      # Caddy's counters start again at 0 when a route changes, so during every release. Without
+      # this, Prometheus ignores what a new counter already counted before it was first read, and
+      # the errors that cause a rollback never show up.
+      - --enable-feature=created-timestamp-zero-ingestion
+      # Whichever limit is reached first.
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./infra/monitoring/prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:9090/-/ready]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: 4400
+      # Everyone who can open it may look, and nobody can change anything: the dashboard is a
+      # file in this repo. So there is no account, and no password to lose.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/holdfast.json
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - ./infra/monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./infra/monitoring/grafana/providers:/etc/grafana/provisioning/dashboards:ro
+      - ./infra/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:4400/api/health]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # Visits every app through Caddy, like a visitor.
+  blackbox:
+    image: prom/blackbox-exporter:v0.30.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+      - --web.listen-address=127.0.0.1:9115
+    volumes:
+      - ./infra/monitoring/blackbox:/etc/blackbox:ro
+
+  # Processor, memory and disk of the whole server.
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --web.listen-address=127.0.0.1:9100
+      - --path.rootfs=/host
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-exclude=^/.+
+    volumes:
+      # Only the main disk, without what is mounted inside it. Otherwise /run would come along,
+      # and with it the Docker socket.
+      - type: bind
+        source: /
+        target: /host
+        read_only: true
+        bind:
+          recursive: disabled
+
 volumes:
   postgres:
+  prometheus:
   caddy-config:
   caddy-data:

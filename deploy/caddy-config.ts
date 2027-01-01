@@ -21,25 +21,35 @@ export function createCaddyConfig(options: { domain: string; internalCertificate
   const dashboardHost = `holdfast.${domain}`;
   // Caddy can sign certificates itself. Browsers don't trust those, so this is for rehearsals.
   const issuers = internalCertificates ? { issuers: [{ module: "internal" }] } : {};
+  // Caddy keeps numbers for every name it is asked for, for as long as it runs. On HTTPS it doesn't
+  // limit that, so anyone could fill the memory with made-up names. The name therefore has to be
+  // the one on the certificate (strict_sni_host), and can't have a made-up port either.
+  const header_regexp = { Host: { pattern: "^[^:]+(:443)?$" } };
   const passTo = (dial: string) => ({ handler: "reverse_proxy", upstreams: [{ dial }] });
 
   return {
     admin: development.admin,
     apps: {
       http: {
+        metrics: development.apps.http.metrics,
         servers: {
           holdfast: development.apps.http.servers.holdfast,
           public: {
             listen: [":443"],
             tls_connection_policies: [{}],
+            strict_sni_host: true,
             routes: [
               {
-                match: [{ host: [dashboardHost], path: ["/webhooks/github"] }],
+                match: [{ host: [dashboardHost], path: ["/webhooks/github"], header_regexp }],
                 handle: [passTo(API)],
                 terminal: true,
               },
-              { match: [{ host: [dashboardHost] }], handle: [passTo(DASHBOARD)], terminal: true },
-              { handle: [passTo(APPS)] },
+              {
+                match: [{ host: [dashboardHost], header_regexp }],
+                handle: [passTo(DASHBOARD)],
+                terminal: true,
+              },
+              { match: [{ header_regexp }], handle: [passTo(APPS)] },
             ],
           },
           redirect: {

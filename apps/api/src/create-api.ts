@@ -4,6 +4,7 @@ import type { WorkNotifier } from "@holdfast/queue";
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import { z } from "zod";
 import { createDashboard, type DashboardParts } from "./dashboard.ts";
+import { createMonitoring, type MonitoringParts } from "./monitoring.ts";
 import { requireOwnPage, Sessions } from "./session.ts";
 import { isSignedBy, looksLikeSignature } from "./signature.ts";
 
@@ -15,7 +16,7 @@ const Push = z.object({
 });
 
 export interface ApiParts {
-  store: DashboardParts["store"];
+  store: DashboardParts["store"] & MonitoringParts["store"];
   notifier: Pick<WorkNotifier, "notify">;
   webhookSecret: string;
   dashboardPassword: string;
@@ -40,6 +41,9 @@ export function createApi(parts: ApiParts): Express {
     const allowed = (await store.listApps()).map((app) => new URL(appUrl(app)).hostname);
     response.status(allowed.includes(String(request.query["domain"])) ? 200 : 404).end();
   });
+
+  // For Prometheus. Not reachable from the internet either, for the same reason.
+  api.use(createMonitoring({ store, appUrl }));
 
   const wakeWorker = async (appId: string) => {
     try {

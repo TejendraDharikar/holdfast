@@ -1,0 +1,104 @@
+# Run with `pnpm test:alerts`. "0x8" means 0, then eight more times the same value.
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+
+tests:
+  - name: An app that stays down is reported after a minute, a short hiccup never is
+    interval: 15s
+    input_series:
+      - { series: 'probe_success{job="apps", app="shop"}', values: "1x3 0x8" }
+      - { series: 'probe_success{job="apps", app="blog"}', values: "1x3 0 0 1x6" }
+    alert_rule_test:
+      - { eval_time: 90s, alertname: AppDown, exp_alerts: [] }
+      - eval_time: 2m
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels: { job: apps, app: shop }
+            exp_annotations: { summary: "shop doesn't answer" }
+
+  - name: Errors count when there are many, not when one request on a quiet app fails
+    interval: 15s
+    input_series:
+      - series: 'caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy", host="shop", code="200"}'
+        values: "0+90x40"
+      - series: 'caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy", host="shop", code="500"}'
+        values: "0+10x40"
+      - series: 'caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy", host="quiet", code="200"}'
+        values: "0x40"
+      - series: 'caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy", host="quiet", code="502"}'
+        values: "0x20 1x20"
+      # 1% errors on a busy app
+      - series: 'caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy", host="busy", code="200"}'
+        values: "0+990x40"
+      - series: 'caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy", host="busy", code="500"}'
+        values: "0+10x40"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AppErrors
+        exp_alerts:
+          - exp_labels: { host: shop }
+            exp_annotations: { summary: "shop fails 10% of its requests" }
+
+  - name: A stopped worker is reported, a restart is not
+    interval: 15s
+    input_series:
+      - { series: "holdfast_worker_up", values: "1 0 0 1x4 0x10" }
+    alert_rule_test:
+      - { eval_time: 3m, alertname: WorkerDown, exp_alerts: [] }
+      - eval_time: 4m
+        alertname: WorkerDown
+        exp_alerts:
+          - exp_annotations: { summary: "The worker isn't running, so pushes are not deployed" }
+
+  - name: The API being unreachable is reported
+    interval: 15s
+    input_series:
+      - { series: 'up{job="holdfast"}', values: "1 0x10" }
+      - { series: 'up{job="caddy"}', values: "1x11" }
+    alert_rule_test:
+      - eval_time: 150s
+        alertname: HoldfastDown
+        exp_alerts:
+          - exp_labels: { job: holdfast }
+            exp_annotations: { summary: "The Holdfast API doesn't answer" }
+
+  - name: A rollback is reported once and then forgotten, a good release never is
+    interval: 15s
+    input_series:
+      - { series: 'holdfast_releases_total{app="shop", result="rolled_back"}', values: "0x3 1x100" }
+      - { series: 'holdfast_releases_total{app="shop", result="live"}', values: "0x3 1x100" }
+    alert_rule_test:
+      - { eval_time: 45s, alertname: ReleaseFailed, exp_alerts: [] }
+      - eval_time: 2m
+        alertname: ReleaseFailed
+        exp_alerts:
+          - exp_labels: { app: shop, result: rolled_back }
+            exp_annotations: { summary: "A release of shop ended as rolled_back" }
+      - { eval_time: 17m, alertname: ReleaseFailed, exp_alerts: [] }
+
+  - name: A release that hangs is reported after half an hour
+    interval: 1m
+    input_series:
+      - { series: 'holdfast_unfinished_release_queued_timestamp_seconds{app="shop"}', values: "0x40" }
+    alert_rule_test:
+      - { eval_time: 30m, alertname: ReleaseStuck, exp_alerts: [] }
+      - eval_time: 31m
+        alertname: ReleaseStuck
+        exp_alerts:
+          - exp_labels: { app: shop }
+            exp_annotations: { summary: "A release of shop has been unfinished for 31m 0s" }
+
+  - name: Disk and memory are reported below 10%
+    interval: 1m
+    input_series:
+      - { series: 'node_filesystem_avail_bytes{mountpoint="/"}', values: "8x10" }
+      - { series: 'node_filesystem_size_bytes{mountpoint="/"}', values: "100x10" }
+      - { series: "node_memory_MemAvailable_bytes", values: "11x10" }
+      - { series: "node_memory_MemTotal_bytes", values: "100x10" }
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DiskAlmostFull
+        exp_alerts:
+          - exp_labels: { mountpoint: / }
+            exp_annotations: { summary: "Only 8% of the disk is free" }
+      - { eval_time: 6m, alertname: MemoryAlmostFull, exp_alerts: [] }

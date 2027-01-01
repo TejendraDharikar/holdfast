@@ -97,6 +97,27 @@ The database is backed up every night to `/var/backups/holdfast`, and the newest
 
 On every push, CI runs [`rehearse.sh`](deploy/rehearse.sh): it sets up a fresh Ubuntu machine, deploys an app, breaks it, and restores a backup.
 
+## Monitoring
+
+Optional, and off until you start it. Prometheus collects the numbers and Grafana shows them: whether each app is up, its traffic, errors and response times, how releases ended, and the server's disk, memory and processor.
+
+```bash
+pnpm monitoring                   # on your own computer: http://localhost:4400
+holdfast monitoring on            # on a server. It prints how to open Grafana from your computer
+```
+
+![The Grafana dashboard: an app whose newest release was rolled back after its requests started failing](docs/monitoring.png)
+
+It uses about 350 MB of memory. Nothing of it can be reached from the internet, and none of it can use Docker. On a server, Grafana opens through an SSH tunnel, so it needs no password.
+
+The alert rules are in [`alerts.yml`](infra/monitoring/prometheus/alerts.yml), with [their own tests](infra/monitoring/prometheus/alerts.test.yml) (`pnpm test:alerts`). Alerts show up on the dashboard but aren't sent anywhere yet.
+
+If you started Caddy before monitoring existed, it doesn't count visitors yet. On your own computer, turn that on once:
+
+```bash
+curl -X PUT -H 'Content-Type: application/json' -d '{"per_host":true}' http://127.0.0.1:2019/config/apps/http/metrics
+```
+
 ## How it fits together
 
 ```mermaid
@@ -120,6 +141,7 @@ flowchart LR
 | `apps/worker` | Builds, releases, health checks and rollbacks. The only part that uses Docker |
 | `apps/web` | The dashboard, in Next.js |
 | `deploy` | Server setup, system services and backups |
+| `infra` | Settings for Caddy, Prometheus and Grafana |
 
 To follow one release through the code, start at [`releaser.ts`](apps/worker/src/releaser.ts).
 
@@ -170,7 +192,9 @@ Holdfast builds and runs the code you give it. Only use it with **repos you trus
 - **Switching isn't perfectly lossless.** Caddy closes open connections when its settings change. In a load test with about 20,000 requests on new connections, 12 failed across 30 switches.
 - **An app that fails every second check passes**, because it never fails three times in a row.
 - **If the server restarts during the five-minute watch**, the new version is rolled back, because it was never proven. Press "Deploy again" on the dashboard to retry it.
-- **After a release is live**, Docker restarts it if it crashes, but Holdfast no longer checks it.
+- **After a release is live**, Docker restarts it if it crashes, but Holdfast no longer rolls it back. Monitoring shows when it is down.
+- **Monitoring runs on the server it watches**, so it can't tell you that the whole server is down.
+- **On your own computer, visits from a browser are counted under `_other`**, because the address contains a port.
 - **Release logs** stop at 5,000 lines each, and old ones are never deleted.
 - One server, one user, and apps with a Dockerfile only.
 

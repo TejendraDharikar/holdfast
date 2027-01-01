@@ -6,6 +6,7 @@ import {
 } from "@holdfast/core";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { type Prisma, PrismaClient } from "./generated/client.ts";
+import { WORKER_LOCK_ID } from "./worker-lock.ts";
 
 const IN_PROGRESS = ["building", "starting", "checking", "watching"] as const;
 const withEvents = { events: { orderBy: { position: "asc" } } } as const;
@@ -17,6 +18,17 @@ export interface LogLine {
   kind: "step" | "output";
   text: string;
   at: Date;
+}
+
+export interface StoreMetrics {
+  /** Whether a worker holds the lock right now. A crashed one loses it, so this can't go stale. */
+  workerRunning: boolean;
+  /** How many releases ever ended this way. */
+  releases: { appId: string; result: string; count: number }[];
+  /** For the newest release that got traffic: how long after the push that was. */
+  lastRelease: { appId: string; seconds: number }[];
+  /** When the oldest release that is still waiting or unfinished was queued. */
+  unfinished: { appId: string; since: Date }[];
 }
 
 /** Everything Holdfast remembers. Each method is one all-or-nothing change. */
@@ -186,6 +198,40 @@ export class Store {
       take: limit,
     });
     return rows.map(toIncident);
+  }
+
+  async readMetrics(): Promise<StoreMetrics> {
+    const [worker, releases, lastRelease, unfinished] = await Promise.all([
+      this.prisma.$queryRaw<{ running: boolean }[]>`
+        SELECT EXISTS (
+          SELECT FROM pg_locks
+          WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = ${WORKER_LOCK_ID}
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        ) AS running`,
+      // Counted from the events, because a "live" deployment later becomes "superseded".
+      this.prisma.$queryRaw<StoreMetrics["releases"]>`
+        SELECT d."appId", e."state"::text AS result, count(*)::int AS count
+        FROM "DeploymentEvent" e JOIN "Deployment" d ON d."id" = e."deploymentId"
+        WHERE e."state" IN ('live', 'build_failed', 'release_failed', 'rolled_back')
+        GROUP BY 1, 2`,
+      this.prisma.$queryRaw<StoreMetrics["lastRelease"]>`
+        SELECT DISTINCT ON (d."appId") d."appId",
+          extract(epoch FROM e."at" - d."queuedAt")::float8 AS seconds
+        FROM "DeploymentEvent" e JOIN "Deployment" d ON d."id" = e."deploymentId"
+        WHERE e."state" = 'watching'
+        ORDER BY d."appId", e."at" DESC`,
+      this.prisma.deployment.groupBy({
+        by: ["appId"],
+        where: { state: { in: ["queued", ...IN_PROGRESS] } },
+        _min: { queuedAt: true },
+      }),
+    ]);
+    return {
+      workerRunning: worker[0]?.running ?? false,
+      releases,
+      lastRelease,
+      unfinished: unfinished.map(({ appId, _min }) => ({ appId, since: _min.queuedAt! })),
+    };
   }
 
   async findIncident(deploymentId: string): Promise<Incident | undefined> {

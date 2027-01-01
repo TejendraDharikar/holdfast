@@ -1,0 +1,32 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files: [alerts.yml]
+
+scrape_configs:
+  - job_name: holdfast
+    static_configs: [{ targets: ["127.0.0.1:4200"] }]
+
+  - job_name: caddy
+    scrape_interval: 5s # what was counted after the last read is lost when a route changes
+    scrape_timeout: 4s
+    static_configs: [{ targets: ["127.0.0.1:2019"] }]
+
+  - job_name: server
+    static_configs: [{ targets: ["127.0.0.1:9100"] }]
+
+  # Holdfast says which apps to visit. The blackbox exporter visits them on Prometheus's behalf,
+  # so the rules below turn "shop.example.com" into a question for the exporter.
+  - job_name: apps
+    metrics_path: /probe
+    params: { module: [app] }
+    http_sd_configs: [{ url: "http://127.0.0.1:4200/internal/probes", refresh_interval: 15s }]
+    relabel_configs:
+      - { source_labels: [__address__], target_label: instance }
+      - { source_labels: [__address__], target_label: __param_hostname }
+      # Through Caddy's internal address, so this needs no DNS and no trusted certificate.
+      - source_labels: [__health_path]
+        target_label: __param_target
+        replacement: http://127.0.0.1:8080$1
+      - { target_label: __address__, replacement: "127.0.0.1:9115" }

@@ -31,6 +31,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm --filter @holdfast/web build
+      - run: pnpm test:alerts
 
   real-services:
     name: Releases and rollbacks with real Docker, Caddy and PostgreSQL

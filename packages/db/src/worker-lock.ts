@@ -1,7 +1,7 @@
 import pg from "pg";
 
 /** Any fixed number works, as long as nothing else in this database uses it. */
-const LOCK_ID = 4_653_278;
+export const WORKER_LOCK_ID = 4_653_278;
 
 /**
  * Makes sure only one worker runs at a time. Two would fight over the same containers, and a
@@ -15,7 +15,7 @@ export async function takeWorkerLock(databaseUrl: string): Promise<() => Promise
   await client.connect();
   const { rows } = await client.query<{ taken: boolean }>(
     "SELECT pg_try_advisory_lock($1) AS taken",
-    [LOCK_ID],
+    [WORKER_LOCK_ID],
   );
   if (!rows[0]?.taken) {
     await client.end();

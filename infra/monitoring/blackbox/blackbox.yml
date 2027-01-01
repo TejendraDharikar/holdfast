@@ -1,0 +1,11 @@
+modules:
+  # The same idea of healthy as during a release: any 2xx or 3xx answer, within 3 seconds.
+  app:
+    prober: http
+    timeout: 3s
+    http:
+      preferred_ip_protocol: ip4
+      follow_redirects: false
+      valid_status_codes: [200, 201, 202, 203, 204, 206, 300, 301, 302, 303, 304, 307, 308]
+      headers:
+        User-Agent: Holdfast

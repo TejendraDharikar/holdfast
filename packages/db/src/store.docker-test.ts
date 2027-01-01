@@ -191,3 +191,34 @@ describe("takeWorkerLock", () => {
     await releaseAgain();
   });
 });
+
+describe("readMetrics", () => {
+  it("counts how releases ended, also after they were replaced", async () => {
+    const app = await newApp();
+    const mine = <T extends { appId: string }>(rows: T[]) => rows.filter((r) => r.appId === app.id);
+    const first = watching(app);
+    first.confirmLive(at(5));
+    await store.saveNewLive(first, undefined);
+    const second = watching(app);
+    second.confirmLive(at(6));
+    first.supersede(at(6));
+    await store.saveNewLive(second, first);
+
+    let metrics = await store.readMetrics();
+    expect(mine(metrics.releases)).toEqual([{ appId: app.id, result: "live", count: 2 }]);
+    expect(mine(metrics.lastRelease)).toEqual([{ appId: app.id, seconds: 4 }]);
+    expect(mine(metrics.unfinished)).toEqual([]);
+
+    await store.saveDeployment(building(app));
+    metrics = await store.readMetrics();
+    expect(mine(metrics.unfinished)).toEqual([{ appId: app.id, since: at(0) }]);
+  });
+
+  it("knows whether a worker is running", async () => {
+    expect((await store.readMetrics()).workerRunning).toBe(false);
+    const release = await takeWorkerLock(database.url);
+    expect((await store.readMetrics()).workerRunning).toBe(true);
+    await release();
+    await expect.poll(async () => (await store.readMetrics()).workerRunning).toBe(false);
+  });
+});

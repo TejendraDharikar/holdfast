@@ -19,7 +19,7 @@ status() { visit -o /dev/null -w '%{http_code}' "$@"; }
 is() { [[ $2 == "$3" ]] || fail "$1: expected '$3' but got '$2'"; echo "ok: $1"; }
 # Waits until a command prints the expected text.
 becomes() {
-  local what=$1 expected=$2 got='' end=$((SECONDS + 120))
+  local what=$1 expected=$2 got='' end=$((SECONDS + 180))
   shift 2
   while ((SECONDS < end)); do
     got=$("$@" 2>&1) || true
@@ -91,9 +91,29 @@ becomes "v3 is rolled back" rolled_back newest_state
 is "visitors get v2 again" "$(visit "https://shop.$DOMAIN/")" v2
 is "an incident is saved" "$(sql 'select count(*) from "Incident"')" 1
 
+step "Monitoring"
+holdfast monitoring on
+metric() { curl -s http://127.0.0.1:9090/api/v1/query --data-urlencode "query=$1" | node -pe 'JSON.parse(fs.readFileSync(0)).data.result[0]?.value[1] ?? "nothing"'; }
+alerts() { curl -s http://127.0.0.1:9090/api/v1/alerts | node -pe 'JSON.parse(fs.readFileSync(0)).data.alerts.some((a) => a.state === "firing" && a.labels.alertname === "AppDown") ? "AppDown" : "none"'; }
+becomes "all four sources are read" 4 metric 'sum(up)'
+becomes "the app is up" 1 metric 'probe_success{app="shop"}'
+becomes "the worker is running" 1 metric holdfast_worker_up
+becomes "Grafana answers" 200 status http://127.0.0.1:4400/api/health
+app_container=$(docker ps -q --filter name=holdfast-shop-)
+docker stop "$app_container" >/dev/null
+becomes "a stopped app raises an alert" AppDown alerts
+docker start "$app_container" >/dev/null
+becomes "the alert goes away" none alerts
+
 step "Who can reach what"
+# Made-up names and ports must not each become an entry in the metrics.
+for host in a.evil.test b.evil.test "holdfast.$DOMAIN:1" "shop.$DOMAIN:2"; do
+  curl -sk -o /dev/null --resolve "holdfast.$DOMAIN:443:127.0.0.1" -H "Host: $host" "https://holdfast.$DOMAIN/" || true
+done
+is "strangers can't fill the metrics" "$(curl -s http://127.0.0.1:2019/metrics | grep -cE 'evil\.test|host="[^"]*:[0-9]' || true)" 0
+is "the metrics aren't public" "$(status "$DASHBOARD/metrics")" 404
 # Everything that listens on more than this machine. Only SSH, HTTP and HTTPS may be ours.
-open=$(ss -Hltnp | awk '$4 !~ /^(127\.|\[::1\])/' | grep -E 'node|caddy|docker-proxy' | grep -vE ':(80|443) ' || true)
+open=$(ss -Hltnp | awk '$4 !~ /^(127\.|\[::1\])/' | grep -E 'node|caddy|docker-proxy|prometheus|grafana|blackbox' | grep -vE ':(80|443) ' || true)
 is "Holdfast opens only ports 80 and 443" "$open" ""
 api_can_use_docker=no
 if runuser -u holdfast-api -- docker ps &>/dev/null; then api_can_use_docker=yes; fi

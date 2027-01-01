@@ -19,6 +19,25 @@ case ${1:-} in
   status) systemctl --no-pager status 'holdfast-*' --lines=0 ;;
   password) sed -n 's/^DASHBOARD_PASSWORD=//p' /opt/holdfast/.env ;;
   webhook-secret) sed -n 's/^GITHUB_WEBHOOK_SECRET=//p' /opt/holdfast/.env ;;
+  monitoring)
+    cd /opt/holdfast
+    services=(prometheus grafana blackbox node-exporter)
+    compose() { docker compose -f compose.yaml -f deploy/compose.production.yaml "$@"; }
+    case ${2:-} in
+      on)
+        # Recreated each time, because Docker doesn't notice when only a settings file changed.
+        compose up -d --wait --force-recreate "${services[@]}"
+        touch /etc/holdfast/monitoring # setup.sh looks at this, to update it too
+        echo "On. To see it, run this on your own computer and open http://localhost:4400"
+        echo "  ssh -N -L 4400:127.0.0.1:4400 <user>@<this server>"
+        ;;
+      off)
+        rm -f /etc/holdfast/monitoring
+        compose rm --stop --force "${services[@]}"
+        ;;
+      *) echo "Usage: sudo holdfast monitoring on|off" >&2; exit 1 ;;
+    esac
+    ;;
   backup) /opt/holdfast/deploy/backup.sh ;;
   restore) /opt/holdfast/deploy/restore.sh "${@:2}" ;;
   *)
@@ -30,6 +49,7 @@ Usage: sudo holdfast <command>
   logs               follow what Holdfast is doing
   password           show the dashboard password
   webhook-secret     show the secret to enter on GitHub
+  monitoring on|off  measure apps and server with Prometheus and Grafana
   backup             back up the database now. This also happens every night
   restore <file>     go back to a backup from /var/backups/holdfast
 USAGE

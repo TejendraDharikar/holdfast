@@ -2,6 +2,7 @@
   "admin": { "listen": "127.0.0.1:2019" },
   "apps": {
     "http": {
+      "metrics": { "per_host": true },
       "servers": {
         "holdfast": {
           "listen": ["127.0.0.1:8080"],

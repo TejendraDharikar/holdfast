@@ -168,6 +168,7 @@ start_everything() {
   pnpm --silent db:migrate >/dev/null
   systemctl restart holdfast-worker holdfast-api holdfast-web
   systemctl start holdfast-backup.timer
+  if [[ -e /etc/holdfast/monitoring ]]; then holdfast monitoring on; fi
 
   local try
   for try in {1..30}; do

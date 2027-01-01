@@ -87,6 +87,7 @@ const unused = {
   listIncidents: notUsed,
   findIncident: notUsed,
   readLogLines: notUsed,
+  readMetrics: notUsed,
 };
 
 const push = (changes: object = {}) => ({

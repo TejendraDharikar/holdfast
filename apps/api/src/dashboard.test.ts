@@ -44,6 +44,12 @@ async function start() {
         return lines.filter((line) => line.position > position).slice(0, limit);
       },
       addQueued: async (d) => deployments.push(d) > 0,
+      readMetrics: async () => ({
+        workerRunning: true,
+        releases: [{ appId: "shop", result: "live", count: 3 }],
+        lastRelease: [{ appId: "shop", seconds: 12.5 }],
+        unfinished: [{ appId: "shop", since: at(100) }],
+      }),
     },
     notifier: { notify: async (appId) => void woken.push(appId) },
     webhookSecret: "webhook secret",
@@ -146,6 +152,34 @@ it("allows certificates for apps that exist, and nothing else", async () => {
   for (const query of ["?domain=other.example.com", "?domain=shop.evil.com", "?domain=", ""]) {
     expect(await ask(query), query).toBe(404);
   }
+});
+
+describe("monitoring", () => {
+  it("shows the numbers in Prometheus's format, including the zeros", async () => {
+    const { url } = await start();
+    const response = await fetch(`${url}/metrics`);
+    expect(response.headers.get("content-type")).toContain("text/plain");
+    const lines = (await response.text()).split("\n").filter((line) => /^[^#]/.test(line));
+    expect(lines).toEqual([
+      "holdfast_worker_up 1",
+      'holdfast_releases_total{app="shop",result="live"} 3',
+      'holdfast_releases_total{app="shop",result="build_failed"} 0',
+      'holdfast_releases_total{app="shop",result="release_failed"} 0',
+      'holdfast_releases_total{app="shop",result="rolled_back"} 0',
+      'holdfast_last_release_duration_seconds{app="shop"} 12.5',
+      'holdfast_unfinished_release_queued_timestamp_seconds{app="shop"} 100',
+    ]);
+  });
+
+  it("lists an app to check only once it has a live version", async () => {
+    const { url, deployments } = await start();
+    const probes = async () => (await fetch(`${url}/internal/probes`)).json();
+    expect(await probes()).toEqual([]);
+    deployments.push(deployment());
+    expect(await probes()).toEqual([
+      { targets: ["shop.example.com"], labels: { app: "shop", __health_path: "/" } },
+    ]);
+  });
 });
 
 describe("pages", () => {

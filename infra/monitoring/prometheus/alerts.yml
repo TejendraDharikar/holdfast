@@ -1,0 +1,58 @@
+groups:
+  - name: apps
+    rules:
+      - alert: AppDown
+        expr: probe_success{job="apps"} == 0
+        for: 1m
+        annotations:
+          summary: "{{ $labels.app }} doesn't answer"
+
+      - alert: AppErrors
+        # At least 10 errors, so that one bad request on a quiet app wakes nobody up.
+        expr: |
+          sum by (host) (increase(caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy", code=~"5.."}[5m]))
+            / sum by (host) (increase(caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy"}[5m])) > 0.05
+          and
+          sum by (host) (increase(caddy_http_request_duration_seconds_count{server="holdfast", handler="reverse_proxy", code=~"5.."}[5m])) > 10
+        for: 2m
+        annotations:
+          summary: "{{ $labels.host }} fails {{ $value | humanizePercentage }} of its requests"
+
+  - name: holdfast
+    rules:
+      - alert: HoldfastDown
+        expr: up{job=~"holdfast|caddy"} == 0
+        for: 2m
+        annotations:
+          summary: "The {{ if eq $labels.job \"caddy\" }}web server (Caddy){{ else }}Holdfast API{{ end }} doesn't answer"
+
+      - alert: WorkerDown
+        expr: holdfast_worker_up == 0
+        for: 2m
+        annotations:
+          summary: "The worker isn't running, so pushes are not deployed"
+
+      - alert: ReleaseFailed
+        expr: sum by (app, result) (increase(holdfast_releases_total{result!="live"}[15m])) > 0
+        annotations:
+          summary: "A release of {{ $labels.app }} ended as {{ $labels.result }}"
+
+      - alert: ReleaseStuck
+        # A build may take long and the watch takes 5 minutes, but not half an hour.
+        expr: time() - holdfast_unfinished_release_queued_timestamp_seconds > 30 * 60
+        annotations:
+          summary: "A release of {{ $labels.app }} has been unfinished for {{ $value | humanizeDuration }}"
+
+  - name: server
+    rules:
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.1
+        for: 5m
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the disk is free"
+
+      - alert: MemoryAlmostFull
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 5m
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the memory is available"
