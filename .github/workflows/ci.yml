@@ -74,4 +74,8 @@ jobs:
         if: failure()
         run: |
           sudo journalctl -u 'holdfast-*' -n 200 --no-pager
-          sudo docker logs --tail=50 holdfast-caddy-1
+          sudo docker ps -a
+          for name in caddy prometheus grafana blackbox node-exporter; do
+            echo "=== $name"
+            sudo docker logs --tail=50 "holdfast-$name-1" || true
+          done

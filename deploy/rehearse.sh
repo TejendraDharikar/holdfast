@@ -12,8 +12,10 @@ DASHBOARD=https://holdfast.$DOMAIN
 REPO=/srv/shop
 cd /opt/holdfast
 
-step() { echo; echo "=== $*"; }
-fail() { echo "FAILED: $*" >&2; exit 1; }
+step() { current=$*; echo; echo "=== $*"; }
+# GitHub shows a line that starts with ::error:: on the run's page, above the full log.
+fail() { echo "::error::$current: $*"; exit 1; }
+trap 'echo "::error::$current: line $LINENO stopped with exit code $?"' ERR
 visit() { curl -sk --max-time 10 --retry 3 --retry-all-errors --resolve "*:443:127.0.0.1" --resolve "*:80:127.0.0.1" "$@"; }
 status() { visit -o /dev/null -w '%{http_code}' "$@"; }
 is() { [[ $2 == "$3" ]] || fail "$1: expected '$3' but got '$2'"; echo "ok: $1"; }
@@ -138,6 +140,7 @@ before=$(sha256sum .env)
 deploy/setup.sh
 is "the settings are unchanged" "$(sha256sum .env)" "$before"
 becomes "visitors still get v2" v2 visit "https://shop.$DOMAIN/"
+becomes "monitoring still reads all four sources" 4 metric 'sum(up)'
 
 step "Stop everything and start it again, as a reboot does"
 systemctl stop holdfast-web holdfast-api holdfast-worker holdfast-services docker.socket docker
