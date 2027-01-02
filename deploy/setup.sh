@@ -35,10 +35,30 @@ main() {
   say "done. Dashboard: https://holdfast.$domain (password: sudo holdfast password)"
 }
 
+# Ubuntu installs updates by itself, also right after a server starts. This waits up to 5 minutes
+# for that to finish instead of failing. The lock timeout only works for installing, so `update`
+# is repeated, but only when it was locked.
+apt_get() {
+  local output try
+  local options=(-o DPkg::Lock::Timeout=300 -o Acquire::Retries=3)
+  if [[ $1 != update ]]; then
+    apt-get "${options[@]}" "$@"
+    return
+  fi
+  for try in {1..60}; do
+    if output=$(apt-get "${options[@]}" "$@" 2>&1); then return; fi
+    [[ $output == *"Could not get lock"* ]] || break
+    if [[ $try == 1 ]]; then say "waiting until Ubuntu has finished its own updates"; fi
+    sleep 5
+  done
+  echo "$output" >&2
+  return 1
+}
+
 install_packages() {
   say "installing packages"
-  apt-get update -q
-  apt-get install -qy ca-certificates curl git ufw unattended-upgrades >/dev/null
+  apt_get update -q
+  apt_get install -qy ca-certificates curl git ufw unattended-upgrades >/dev/null
   install -d -m 755 /etc/apt/keyrings
 
   if ! command -v docker >/dev/null; then
@@ -47,8 +67,8 @@ install_packages() {
     # shellcheck source=/dev/null
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
       >/etc/apt/sources.list.d/docker.list
-    apt-get update -q
-    apt-get install -qy docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
+    apt_get update -q
+    apt_get install -qy docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
   fi
   if [[ ! -e /etc/docker/daemon.json ]]; then
     # Without a limit, the build cache slowly fills the disk.
@@ -63,8 +83,8 @@ install_packages() {
     curl -fsSL https://deb.nodesource.com/gpgkey/nodesource.gpg.key -o /etc/apt/keyrings/nodesource.asc
     echo "deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_22.x nodistro main" \
       >/etc/apt/sources.list.d/nodesource.list
-    apt-get update -q
-    apt-get install -qy nodejs >/dev/null
+    apt_get update -q
+    apt_get install -qy nodejs >/dev/null
     hash -r
     has_recent_node || fail "Node.js 22.18 or newer is needed, but this is $(node --version)"
   fi
